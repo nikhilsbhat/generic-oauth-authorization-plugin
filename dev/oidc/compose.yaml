@@ -1,0 +1,32 @@
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    command: [start-dev, --import-realm]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: "${OIDC_ADMIN_USERNAME:-admin}"
+      KC_BOOTSTRAP_ADMIN_PASSWORD: "${OIDC_ADMIN_PASSWORD:-admin-local-only}"
+      KC_HOSTNAME: "http://localhost:${OIDC_PORT:-18080}"
+      KC_HEALTH_ENABLED: "true"
+      GOCD_REDIRECT_URI: "${GOCD_REDIRECT_URI:-http://localhost:8153/go/plugin/cd.go.authorization.oidc/authenticate}"
+      GOCD_CLIENT_SECRET: "${GOCD_CLIENT_SECRET:-gocd-local-client-secret}"
+    ports:
+      - "127.0.0.1:${OIDC_PORT:-18080}:8080"
+    volumes:
+      - type: bind
+        source: ./gocd-local-realm.json
+        target: /opt/keycloak/data/import/gocd-local-realm.json
+        read_only: true
+        bind:
+          create_host_path: false
+    # No data volume: container deletion removes users, sessions, and admin changes.
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -ec
+        - "exec 3<>/dev/tcp/127.0.0.1/9000; printf 'HEAD /health/ready HTTP/1.0\r\n\r\n' >&3; read -r status <&3; [[ \"$$status\" == *' 200 '* ]]"
+      interval: 5s
+      timeout: 5s
+      start_period: 30s
+      retries: 30
+    stop_grace_period: 20s

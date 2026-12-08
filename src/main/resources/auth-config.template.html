@@ -1,0 +1,109 @@
+<div data-plugin-style-id="generic-oidc-authorization">
+<p>Configure a standards-compliant OpenID Connect issuer. GoCD manages resource permissions through plugin roles.</p>
+<div class="form_item_block">
+<label>Issuer URL</label>
+<input type="text" ng-model="IssuerUrl" ng-class="{'is-invalid-input': GOINPUTNAME[IssuerUrl].$error.server}"/>
+<p>https://identity.example.com/realms/company</p>
+<span class="form_error form-error" ng-show="GOINPUTNAME[IssuerUrl].$error.server">{{GOINPUTNAME[IssuerUrl].$error.server}}</span>
+</div>
+<div class="form_item_block">
+<label>Client ID</label>
+<input type="text" ng-model="ClientId" ng-class="{'is-invalid-input': GOINPUTNAME[ClientId].$error.server}"/>
+<p>gocd</p>
+<span class="form_error form-error" ng-show="GOINPUTNAME[ClientId].$error.server">{{GOINPUTNAME[ClientId].$error.server}}</span>
+</div>
+<div class="form_item_block">
+<label>Client secret</label>
+<input type="password" ng-model="ClientSecret" ng-class="{'is-invalid-input': GOINPUTNAME[ClientSecret].$error.server}"/>
+<span class="form_error form-error" ng-show="GOINPUTNAME[ClientSecret].$error.server">{{GOINPUTNAME[ClientSecret].$error.server}}</span>
+</div>
+<div class="form_item_block">
+<label>Token endpoint authentication</label>
+<input type="text" ng-model="TokenEndpointAuthMethod" ng-init="TokenEndpointAuthMethod = TokenEndpointAuthMethod || 'client_secret_basic'" ng-class="{'is-invalid-input': GOINPUTNAME[TokenEndpointAuthMethod].$error.server}"/>
+<p>client_secret_basic, client_secret_post, or none</p>
+<span class="form_error form-error" ng-show="GOINPUTNAME[TokenEndpointAuthMethod].$error.server">{{GOINPUTNAME[TokenEndpointAuthMethod].$error.server}}</span>
+</div>
+<div class="form_item_block">
+<label>Scopes</label>
+<input type="text" ng-model="Scopes" ng-init="Scopes = Scopes || 'openid profile email groups'" ng-class="{'is-invalid-input': GOINPUTNAME[Scopes].$error.server}"/>
+<p>Include openid; adjust groups/offline_access to your provider</p>
+<span class="form_error form-error" ng-show="GOINPUTNAME[Scopes].$error.server">{{GOINPUTNAME[Scopes].$error.server}}</span>
+</div>
+<div class="form_item_block">
+<label>Login prompt</label>
+<select ng-model="Prompt">
+<option value="">Provider default (allow SSO)</option>
+<option value="login">Require fresh sign-in</option>
+<option value="select_account">Choose an account</option>
+<option value="consent">Request consent</option>
+</select>
+<p>Fresh sign-in prevents an active provider session from silently logging you back into GoCD. It does not log out of the provider.</p>
+<span class="form_error form-error" ng-show="GOINPUTNAME[Prompt].$error.server">{{GOINPUTNAME[Prompt].$error.server}}</span>
+</div>
+<div class="form_item_block">
+<label>Username claim</label>
+<input type="text" ng-model="UsernameClaim" ng-init="UsernameClaim = UsernameClaim || 'sub'" ng-class="{'is-invalid-input': GOINPUTNAME[UsernameClaim].$error.server}"/>
+<p>Use sub for stable identity, or your existing LDAP username claim for migration</p>
+<span class="form_error form-error" ng-show="GOINPUTNAME[UsernameClaim].$error.server">{{GOINPUTNAME[UsernameClaim].$error.server}}</span>
+</div>
+<div class="form_item_block">
+<label>Display name claim</label>
+<input type="text" ng-model="DisplayNameClaim" ng-init="DisplayNameClaim = DisplayNameClaim || 'name'" ng-class="{'is-invalid-input': GOINPUTNAME[DisplayNameClaim].$error.server}"/>
+<p>name</p>
+<span class="form_error form-error" ng-show="GOINPUTNAME[DisplayNameClaim].$error.server">{{GOINPUTNAME[DisplayNameClaim].$error.server}}</span>
+</div>
+<div class="form_item_block">
+<label>Email claim</label>
+<input type="text" ng-model="EmailClaim" ng-init="EmailClaim = EmailClaim || 'email'" ng-class="{'is-invalid-input': GOINPUTNAME[EmailClaim].$error.server}"/>
+<p>email</p>
+<span class="form_error form-error" ng-show="GOINPUTNAME[EmailClaim].$error.server">{{GOINPUTNAME[EmailClaim].$error.server}}</span>
+</div>
+<div class="form_item_block">
+<label>Groups claim</label>
+<input type="text" ng-model="GroupsClaim" ng-init="GroupsClaim = GroupsClaim || 'groups'" ng-class="{'is-invalid-input': GOINPUTNAME[GroupsClaim].$error.server}"/>
+<p>groups or a nested path such as realm_access.roles</p>
+<span class="form_error form-error" ng-show="GOINPUTNAME[GroupsClaim].$error.server">{{GOINPUTNAME[GroupsClaim].$error.server}}</span>
+</div>
+<div class="form_item_block">
+<label>Groups source</label>
+<input type="text" ng-model="GroupsSource" ng-init="GroupsSource = GroupsSource || 'userinfo'" ng-class="{'is-invalid-input': GOINPUTNAME[GroupsSource].$error.server}"/>
+<p>userinfo or id_token; ID token mode requires fresh tokens on reauthentication</p>
+<span class="form_error form-error" ng-show="GOINPUTNAME[GroupsSource].$error.server">{{GOINPUTNAME[GroupsSource].$error.server}}</span>
+</div>
+<div class="form_item_block">
+<label>Allowed login groups</label>
+<textarea ng-model="AllowedGroups" rows="3" ng-class="{'is-invalid-input': GOINPUTNAME[AllowedGroups].$error.server}"></textarea>
+<p>Optional, one exact group per line</p>
+<span class="form_error form-error" ng-show="GOINPUTNAME[AllowedGroups].$error.server">{{GOINPUTNAME[AllowedGroups].$error.server}}</span>
+</div>
+<div class="form_item_block">
+<label>Allowed email domains</label>
+<textarea ng-model="AllowedEmailDomains" rows="3" ng-class="{'is-invalid-input': GOINPUTNAME[AllowedEmailDomains].$error.server}"></textarea>
+<p>Optional, one exact domain per line; requires verified email</p>
+<span class="form_error form-error" ng-show="GOINPUTNAME[AllowedEmailDomains].$error.server">{{GOINPUTNAME[AllowedEmailDomains].$error.server}}</span>
+</div>
+<div class="form_item_block">
+<label>Require verified email when email is present</label>
+<input type="text" ng-model="RequireVerifiedEmail" ng-init="RequireVerifiedEmail = RequireVerifiedEmail || 'true'" ng-class="{'is-invalid-input': GOINPUTNAME[RequireVerifiedEmail].$error.server}"/>
+<p>true or false</p>
+<span class="form_error form-error" ng-show="GOINPUTNAME[RequireVerifiedEmail].$error.server">{{GOINPUTNAME[RequireVerifiedEmail].$error.server}}</span>
+</div>
+<div class="form_item_block">
+<label>Allowed signing algorithms</label>
+<input type="text" ng-model="SigningAlgorithms" ng-init="SigningAlgorithms = SigningAlgorithms || 'RS256'" ng-class="{'is-invalid-input': GOINPUTNAME[SigningAlgorithms].$error.server}"/>
+<p>For example RS256 or RS256,ES256; must match your provider</p>
+<span class="form_error form-error" ng-show="GOINPUTNAME[SigningAlgorithms].$error.server">{{GOINPUTNAME[SigningAlgorithms].$error.server}}</span>
+</div>
+<div class="form_item_block">
+<label>Maximum login session lifetime (seconds)</label>
+<input type="text" ng-model="SessionMaxSeconds" ng-init="SessionMaxSeconds = SessionMaxSeconds || '43200'" ng-class="{'is-invalid-input': GOINPUTNAME[SessionMaxSeconds].$error.server}"/>
+<p>60–86400; plugin restart also requires a new login</p>
+<span class="form_error form-error" ng-show="GOINPUTNAME[SessionMaxSeconds].$error.server">{{GOINPUTNAME[SessionMaxSeconds].$error.server}}</span>
+</div>
+<div class="form_item_block">
+<label>Allow development HTTP on loopback only</label>
+<input type="text" ng-model="AllowInsecureHttp" ng-init="AllowInsecureHttp = AllowInsecureHttp || 'false'" ng-class="{'is-invalid-input': GOINPUTNAME[AllowInsecureHttp].$error.server}"/>
+<p>false in production; HTTPS certificate validation is always enabled</p>
+<span class="form_error form-error" ng-show="GOINPUTNAME[AllowInsecureHttp].$error.server">{{GOINPUTNAME[AllowInsecureHttp].$error.server}}</span>
+</div>
+</div>

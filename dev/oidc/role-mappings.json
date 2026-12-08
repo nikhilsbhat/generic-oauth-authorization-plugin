@@ -1,0 +1,18 @@
+{
+  "role_configs": [
+    {"name": "local-viewers", "auth_config_id": "local-oidc", "configuration": {"Groups": "engineering\nplatform\nsecurity\nconfigrepo-admins", "Match": "any"}},
+    {"name": "local-deployers", "auth_config_id": "local-oidc", "configuration": {"Groups": "engineering", "Match": "any"}},
+    {"name": "local-platform-admins", "auth_config_id": "local-oidc", "configuration": {"Groups": "engineering\nplatform", "Match": "all"}},
+    {"name": "local-configrepo-admins", "auth_config_id": "local-oidc", "configuration": {"Groups": "configrepo-admins", "Match": "any"}},
+    {"name": "local-security-reviewers", "auth_config_id": "local-oidc", "configuration": {"Groups": "platform\nsecurity", "Match": "all"}}
+  ],
+  "expected_roles_by_user": {
+    "alice": ["local-viewers", "local-deployers"],
+    "bob": ["local-viewers", "local-deployers", "local-platform-admins"],
+    "carol": ["local-viewers", "local-security-reviewers"],
+    "dave": ["local-viewers", "local-deployers", "local-platform-admins", "local-security-reviewers"],
+    "erin": ["local-viewers", "local-deployers", "local-configrepo-admins"],
+    "frank": ["local-viewers"],
+    "eve": []
+  }
+}

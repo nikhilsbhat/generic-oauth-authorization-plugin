@@ -1,0 +1,194 @@
+# GoCD Generic OIDC Authorization Plugin
+
+A native GoCD authorization plugin for standards-compliant OpenID Connect providers. Authenticate through your identity provider, map its groups to GoCD roles, and keep GoCD responsible for permissions on pipelines, configuration repositories, environments, and other resources.
+
+Version **0.1.0** uses OIDC discovery and configurable claim mappings. To connect another issuer, register a client with that provider and configure its issuer URL, client credentials, scopes, and claims in GoCD. The provider must support Authorization Code flow with PKCE S256 and issue signed ID tokens using a configured signing algorithm.
+
+**Tested providers:** Keycloak 26.8.2 is the only provider tested end to end so far. The local integration checks use stock GoCD 26.1.0 and cover seven OIDC accounts, pipeline access decisions, and fresh sign-in after GoCD logout. Other issuers meeting the requirements below are expected to work and still need provider-specific verification.
+
+## Installation
+
+Build the plugin JAR, copy it to the GoCD server’s `plugins/external/` directory, restart the server, and configure the OIDC client and role mappings. Follow the [step-by-step installation guide](INSTALL.md).
+
+## Features
+
+- Issuer discovery through `/.well-known/openid-configuration`, including issuers with path components.
+- Authorization Code flow with mandatory PKCE S256, session-bound state, nonce validation, and one-use callbacks.
+- Signed ID token validation through the discovered JWKS endpoint, including issuer, audience, authorized party, expiry, issuance time, not-before, nonce, and access-token hash when supplied.
+- Configurable username, display name, email, and group claims. Nested claim paths such as `realm_access.roles` are supported; an exact top-level key takes precedence.
+- Groups from UserInfo (default) or fresh signed ID tokens.
+- Exact group-to-role mappings using `any` or `all` matching, scoped to an authentication configuration.
+- Optional login restrictions by group and verified email domain.
+- Confidential clients using `client_secret_basic` or `client_secret_post`, and public clients using `none`.
+- Refresh-token rotation, bounded session lifetime, HTTPS enforcement, and fail-closed reauthentication.
+- Native GoCD configuration and role forms, validation, connection verification, and plugin icon.
+
+OIDC standardizes identity, not an arbitrary provider's directory or group API. Configure your provider to expose groups in UserInfo or ID tokens. This project does not claim support for every provider-specific API or oauth2-proxy feature. Reverse proxying, Redis sessions, header forwarding, routing, and TLS termination are outside this native plugin's scope.
+
+## Build
+
+Requires a JDK supported by the bundled Gradle release (17 or newer; locally built and tested on JDK 26). Source and bytecode target Java 17. The wrapper is pinned to Gradle 9.9.3 with a distribution SHA-256 checksum. Dependencies come from Maven Central; no remote Gradle scripts execute during the build.
+
+```sh
+./gradlew clean build
+```
+
+The plugin JAR is `build/libs/generic-oauth-authorization-plugin-0.1.0.jar`. Runtime dependencies are included under `lib/`, following the GoCD plugin layout; the GoCD API is excluded. `check` verifies the JAR layout as well as running tests.
+
+The descriptor targets **GoCD 26.1.0 or later**, with authorization extension API **2.0**. Older GoCD compatibility is not claimed. Install the JAR in the GoCD server's `plugins/external` directory and check **Admin → Plugins**. Set GoCD's externally visible site URL to HTTPS before configuring login.
+
+## Local disposable GoCD server and OIDC stack
+
+For GoCD + Keycloak in Docker, with the plugin and role mappings preconfigured:
+
+```sh
+make gocd/up
+make gocd/check   # real GoCD login and pipeline view checks
+make gocd/job     # optional agent, job execution, and artifact check
+make gocd/purge
+```
+
+GoCD is at `http://localhost:18153/go` and this stack's Keycloak at
+`http://localhost:28080`. Both are isolated from the standalone OIDC fixture.
+Editable config and lifecycle details are in [`dev/gocd/`](dev/gocd/README.md).
+
+## Local disposable OIDC server
+
+A Docker Keycloak fixture is stored in [`dev/oidc/`](dev/oidc/README.md), including
+editable users, groups, client settings, claim mappings, and an expected GoCD role matrix. With Docker running:
+
+```sh
+make oidc/up
+make oidc/check
+make oidc/purge
+```
+
+Edit `dev/oidc/gocd-local-realm.json` and run `make oidc/reset` to recreate the
+server from the updated configuration. This is for GoCD running on this Mac;
+the issuer is `http://localhost:18080/realms/gocd-local`. See the fixture README
+for credentials, GoCD settings, and configuration overrides.
+
+## Configure your provider
+
+1. Register an OIDC client for GoCD, enabling Authorization Code flow and PKCE S256.
+2. Add the GoCD sign-in callback for your environment to the client's allowed redirect URIs. In Keycloak, use **Valid redirect URIs**.
+
+   | GoCD environment                                                          | Redirect URI                                                               |
+   |---------------------------------------------------------------------------|----------------------------------------------------------------------------|
+   | Combined Docker stack (`make gocd/up`, default port)                      | `http://localhost:18153/go/plugin/cd.go.authorization.oidc/authenticate`   |
+   | GoCD running on your Mac on port 8153, with the standalone OIDC fixture   | `http://localhost:8153/go/plugin/cd.go.authorization.oidc/authenticate`    |
+   | Deployed GoCD (replace `gocd.example.com` with your public host and port) | `https://gocd.example.com/go/plugin/cd.go.authorization.oidc/authenticate` |
+
+   Match the browser-facing scheme, host, port, and path exactly, with no trailing slash. Behind a reverse proxy, use GoCD's public HTTPS address. To confirm the exact callback, click the plugin icon and inspect the decoded `redirect_uri` in the authorization request to your provider.
+
+3. Permit the required scopes and expose the desired identity/group claims. Change the default scope list if your issuer does not support a `groups` scope.
+4. Enable refresh tokens if you want sessions to continue after the access token expires. Some issuers require an additional scope such as `offline_access` or a client setting. ID-token group mode requires refresh tokens and new ID tokens on refresh.
+
+Endpoints discovered from an issuer are trusted configuration. Only administrators should manage authentication configurations. Production endpoints and GoCD's callback must use HTTPS with valid certificates; redirects from back-channel endpoints are rejected.
+
+## GoCD authentication configuration
+
+Create an authorization configuration using plugin ID **`cd.go.authorization.oidc`**.
+
+| Property                  | Default                       | Purpose                                                                                                                            |
+|---------------------------|-------------------------------|------------------------------------------------------------------------------------------------------------------------------------|
+| `IssuerUrl`               | Required                      | Exact issuer identifier; must match discovery and ID token `iss`, including trailing slash if present.                             |
+| `ClientId`                | Required                      | Registered OIDC client ID.                                                                                                         |
+| `ClientSecret`            | Empty                         | Secure GoCD property; required unless client authentication is `none`.                                                             |
+| `TokenEndpointAuthMethod` | `client_secret_basic`         | `client_secret_basic`, `client_secret_post`, or `none`.                                                                            |
+| `Scopes`                  | `openid profile email groups` | Space/comma-separated scopes; `openid` is mandatory.                                                                               |
+| `Prompt`                  | Empty                         | Empty permits provider SSO; `login` requests fresh sign-in, `select_account` account choice, or `consent` consent. One value only. |
+| `UsernameClaim`           | `sub`                         | Stable GoCD username. For LDAP migration, deliberately select a claim matching existing usernames.                                 |
+| `DisplayNameClaim`        | `name`                        | Display name; falls back to username.                                                                                              |
+| `EmailClaim`              | `email`                       | Email address, if provided.                                                                                                        |
+| `GroupsClaim`             | `groups`                      | A string or array of exact group names; supports nested paths.                                                                     |
+| `GroupsSource`            | `userinfo`                    | Authoritative group/profile source: `userinfo` or `id_token`.                                                                      |
+| `AllowedGroups`           | Empty                         | Optional newline-separated groups; membership in any listed group permits login.                                                   |
+| `AllowedEmailDomains`     | Empty                         | Optional space/comma-separated exact domains; requires `email_verified: true`.                                                     |
+| `RequireVerifiedEmail`    | `true`                        | If an email is present, require boolean `email_verified: true`. Domain restrictions always require it.                             |
+| `SigningAlgorithms`       | `RS256`                       | Explicit algorithm allowlist: RS256/384/512, PS256/384/512, ES256/384/512.                                                         |
+| `SessionMaxSeconds`       | `43200`                       | Absolute session lifetime, 60–86400 seconds.                                                                                       |
+| `AllowInsecureHttp`       | `false`                       | Development only: allows HTTP exclusively for literal loopback hosts.                                                              |
+
+**Verify Connection** checks discovery, endpoint URLs, and advertised capabilities. It cannot prove that client credentials, redirect registration, or claim mappings are correct; those are exercised during login. Token responses must include a numeric `expires_in`. UserInfo mode also requires a JSON UserInfo response. Signed/encrypted UserInfo and encrypted ID tokens are not supported.
+
+GoCD exposes one login entry for this plugin. If several authentication configurations exist, **the first configuration starts new logins**. Callback handling and existing sessions remain bound to their original configuration ID and settings. There is no issuer chooser in this version.
+
+Example configuration fragment (use GoCD's UI to enter/encrypt the client secret):
+
+```xml
+<authConfigs>
+  <authConfig id="company-oidc" pluginId="cd.go.authorization.oidc">
+    <property><key>IssuerUrl</key><value>https://identity.example.com</value></property>
+    <property><key>ClientId</key><value>gocd</value></property>
+    <property><key>ClientSecret</key><encryptedValue>GOCD_ENCRYPTED_SECRET</encryptedValue></property>
+    <property><key>UsernameClaim</key><value>preferred_username</value></property>
+    <property><key>GroupsSource</key><value>userinfo</value></property>
+    <property><key>GroupsClaim</key><value>groups</value></property>
+  </authConfig>
+</authConfigs>
+```
+
+## Map groups to GoCD roles
+
+Use **Admin → Roles** to create or update a plugin role associated with your OIDC authentication configuration. `Groups` contains one exact, case-sensitive group name per line; commas and spaces inside names are preserved. `Match` is `any` (default) or `all`. An empty mapping cannot grant a role.
+
+```xml
+<roles>
+  <pluginRole name="pipeline-deployers" authConfigId="company-oidc">
+    <property><key>Groups</key><value>engineering
+platform</value></property>
+    <property><key>Match</key><value>any</value></property>
+  </pluginRole>
+</roles>
+```
+
+Continue referencing `pipeline-deployers` in GoCD resource permissions. The plugin returns existing GoCD role names; it does not create roles or modify pipeline/configuration-repository permissions.
+
+## Migrate from LDAP
+
+1. Keep a working administrator login while evaluating OIDC. Back up GoCD configuration.
+2. Configure the issuer to emit groups corresponding to the groups you currently map in LDAP. Names need not be identical if you update the role mappings.
+3. Choose a stable username claim. The default `sub` will usually differ from LDAP usernames; map an appropriate claim if preserving usernames and individual assignments is required. Ensure the selected claim is unique and managed by trusted administrators.
+4. Test login and permissions using a temporary OIDC role before changing existing roles.
+5. Update existing plugin roles to reference the OIDC authentication configuration and replace LDAP-specific properties with `Groups`/`Match`. Preserve role names to retain resource permission references. A role has one authentication configuration; LDAP and OIDC mappings do not simultaneously back the same role.
+6. Test authorized access, denied access, group removal, and administrator recovery before retiring LDAP.
+
+## Reauthentication and session behavior
+
+GoCD schedules reauthentication; the plugin cannot make a group change take effect before GoCD asks it to authenticate again.
+
+- **UserInfo mode:** query UserInfo on every authentication, checking `sub` against the original signed ID token. Refresh an access token near expiry if a refresh token exists. UserInfo is authoritative for profile and groups; missing groups yield no mapped roles, never stale ID-token membership.
+- **ID token mode:** use the validated initial ID token for the first authentication only while it remains unexpired. If the callback-to-authentication handoff is delayed past expiry, refresh before using its groups. Every subsequent authentication refreshes tokens and requires a new, validated ID token. Missing refresh tokens, omitted new ID tokens, refresh failures, or changed subjects fail closed and require a new login.
+- Group freshness ultimately depends on the provider's UserInfo/refresh behavior. A provider returning stale claims cannot give immediate revocation. ID token mode does not independently detect a disabled account before token expiry; configure the provider's refresh/revocation policies accordingly.
+- Any failed authentication invalidates that plugin session. Changes to authentication settings invalidate its sessions. Username or subject changes require a new login.
+- GoCD receives only an opaque bearer session handle, not provider access/refresh tokens. Tokens remain in bounded process memory: 1,000 pending logins (five minutes each), 10,000 authenticated sessions. Capacity exhaustion rejects new sessions rather than evicting active users.
+- Restarting GoCD, reloading the plugin, or reaching the absolute session lifetime requires login again. Sessions are not persisted/shared between server instances. Logout is managed by GoCD; provider single logout, token revocation on logout, and back-channel logout are not implemented.
+- Discovery and JWKS are fetched during authentication; key changes are picked up without a stale key cache. Provider outages deny authentication. This is deliberately simple and may require caching work for large deployments.
+
+**GoCD personal access tokens and directory search:** generic OIDC does not define username-only validity checks or user search. This version advertises neither search nor username-only role lookup and rejects `is-valid-user`. Do not migrate API automation from LDAP expecting its personal access tokens to keep working through this plugin. A future directory/introspection integration would need a separate design.
+
+## Development
+
+```sh
+make security  # Scan production Java code and bundled dependencies (Docker and Trivy required)
+make lint   # Check main and test Java sources for compiler warnings
+make test   # Run the plugin test suite
+make build  # Package the plugin and verify the JAR layout
+```
+
+The layout mirrors the reference plugin: `OidcPlugin` is the extension entry point; `requests` contains GoCD request models; `executors` handles configuration and authentication; `models` contains settings, identity claims, and role mapping. `OidcClient` owns discovery, transport, and JOSE verification; `SessionStore` owns bounded temporary state.
+
+Tests use an in-process HTTP OIDC provider with RSA-signed tokens. They cover login, PKCE, state/replay, claims/signatures, UserInfo subject binding, group removal, role isolation, refresh rotation, configuration changes, and native GoCD configuration requests. CI also builds on Java 17, 21, and 25.
+
+Before a public release, verify installation and reauthentication against a real GoCD instance and at least one OIDC provider, including the LDAP migration and API-token limitations above. See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+
+## References and license
+
+- [GoCD authorization extension API](https://plugin-api.gocd.org/current/authorization/)
+- [Google OAuth authorization plugin](https://github.com/gocd-contrib/google-oauth-authorization-plugin)
+- [LDAP authorization plugin](https://github.com/gocd/gocd-ldap-authorization-plugin)
+- [oauth2-proxy](https://github.com/oauth2-proxy/oauth2-proxy), a feature reference rather than a runtime dependency
+- [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html)
+
+Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

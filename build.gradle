@@ -1,0 +1,61 @@
+plugins {
+    id 'java'
+}
+
+group = 'cd.go.authorization'
+version = '0.1.0'
+
+repositories { mavenCentral() }
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+}
+def compilerLint = providers.gradleProperty('compilerLint').isPresent()
+tasks.withType(JavaCompile).configureEach {
+    options.release = 17
+    options.encoding = 'UTF-8'
+    if (compilerLint) {
+        options.compilerArgs += ['-Xlint:all,-processing,-classfile', '-Werror']
+    }
+}
+
+dependencies {
+    compileOnly 'cd.go.plugin:go-plugin-api:26.1.0'
+    implementation 'com.google.code.gson:gson:2.15.0'
+    implementation 'com.nimbusds:nimbus-jose-jwt:10.11'
+    testImplementation 'cd.go.plugin:go-plugin-api:26.1.0'
+    testImplementation platform('org.junit:junit-bom:6.1.3')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+test { useJUnitPlatform() }
+def pluginVersion = project.version.toString()
+processResources {
+    filesMatching('plugin.xml') { expand(pluginVersion: pluginVersion) }
+}
+jar {
+    from('LICENSE')
+    from('NOTICE')
+    from(configurations.runtimeClasspath) { into 'lib/' }
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+    manifest {
+        attributes('Go-Version': '26.1.0', 'Plugin-Revision': project.version,
+                   'Implementation-Title': project.name, 'Implementation-Version': project.version,
+                   'Source-Compatibility': '17', 'Target-Compatibility': '17')
+    }
+}
+
+tasks.register('verifyPluginJar') {
+    dependsOn jar
+    doLast {
+        def entries = zipTree(tasks.jar.archiveFile.get().asFile)
+        assert entries.matching { include 'plugin.xml' }.files.size() == 1
+        assert entries.matching { include 'cd/go/authorization/oidc/OidcPlugin.class' }.files.size() == 1
+        assert entries.matching { include 'lib/nimbus-jose-jwt-*.jar' }.files.size() == 1
+        assert entries.matching { include 'lib/go-plugin-api-*.jar' }.files.empty
+    }
+}
+check.dependsOn verifyPluginJar

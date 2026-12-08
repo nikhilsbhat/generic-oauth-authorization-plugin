@@ -1,0 +1,14 @@
+{
+  "ClientId": "gocd",
+  "TokenEndpointAuthMethod": "client_secret_basic",
+  "Scopes": "openid profile email groups",
+  "UsernameClaim": "preferred_username",
+  "DisplayNameClaim": "name",
+  "EmailClaim": "email",
+  "GroupsClaim": "groups",
+  "GroupsSource": "userinfo",
+  "RequireVerifiedEmail": "true",
+  "SigningAlgorithms": "RS256",
+  "AllowInsecureHttp": "true",
+  "Prompt": "login"
+}

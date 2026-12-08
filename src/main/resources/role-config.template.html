@@ -1,0 +1,16 @@
+<div data-plugin-style-id="generic-oidc-role">
+  <div class="form_item_block">
+    <label>OIDC groups</label>
+    <textarea ng-model="Groups" rows="4" ng-required="true" ng-class="{'is-invalid-input': GOINPUTNAME[Groups].$error.server}"></textarea>
+    <p>One exact group name per line. Matching is case-sensitive; spaces and commas within names are preserved.</p>
+    <span class="form_error form-error" ng-show="GOINPUTNAME[Groups].$error.server">{{GOINPUTNAME[Groups].$error.server}}</span>
+  </div>
+  <div class="form_item_block">
+    <label>Group matching</label>
+    <select ng-model="Match" ng-init="Match = Match || 'any'">
+      <option value="any">Match any configured group</option>
+      <option value="all">Match all configured groups</option>
+    </select>
+    <span class="form_error form-error" ng-show="GOINPUTNAME[Match].$error.server">{{GOINPUTNAME[Match].$error.server}}</span>
+  </div>
+</div>

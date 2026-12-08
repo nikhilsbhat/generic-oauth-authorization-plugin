@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<cruise schemaVersion="139">
+  <server agentAutoRegisterKey="gocd-oidc-local-only-registration">
+    <siteUrls><siteUrl>http://localhost:18153/go</siteUrl></siteUrls>
+    <security>
+      <authConfigs>
+        <authConfig id="local-oidc" pluginId="cd.go.authorization.oidc" allowOnlyKnownUsersToLogin="false"/>
+        <authConfig id="local-password-file" pluginId="cd.go.authentication.passwordfile">
+          <property><key>PasswordFilePath</key><value>/local/password.properties</value></property>
+        </authConfig>
+      </authConfigs>
+      <!-- prepare.py inserts the versioned dev/oidc/role-mappings.json roles. -->
+      <roles/>
+      <admins><user>local-admin</user></admins>
+    </security>
+  </server>
+  <pipelines group="oidc-demo">
+    <authorization>
+      <view><role>local-viewers</role></view>
+      <operate><role>local-deployers</role></operate>
+      <admins><role>local-platform-admins</role></admins>
+    </authorization>
+    <pipeline name="oidc-smoke">
+      <materials><git url="file:///local/material" branch="main"/></materials>
+      <stage name="verify">
+        <approval type="manual"/>
+        <jobs>
+          <job name="agent-smoke">
+            <tasks><exec command="bash"><arg>smoke.sh</arg></exec></tasks>
+            <artifacts><artifact type="build" src="smoke.txt" dest="smoke"/></artifacts>
+          </job>
+        </jobs>
+      </stage>
+    </pipeline>
+  </pipelines>
+</cruise>

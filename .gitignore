@@ -1,0 +1,14 @@
+.gradle/
+build/
+.idea/
+*.iml
+.DS_Store
+
+# Local disposable OIDC environment overrides
+dev/oidc/.env
+dev/oidc/__pycache__/
+
+# Disposable GoCD bootstrap output and local overrides
+dev/gocd/.generated/
+dev/gocd/.env
+dev/gocd/__pycache__/

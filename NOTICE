@@ -1,0 +1,11 @@
+GoCD Generic OIDC Authorization Plugin
+
+The project layout was informed by the Apache-2.0-licensed
+gocd-contrib/google-oauth-authorization-plugin project.
+
+The Gradle wrapper scripts and bootstrap JAR were obtained from that project.
+The scripts retain the original Gradle copyright and Apache License notices.
+The wrapper's pinned distribution and checksum are retained.
+
+Runtime dependencies have their own licenses and retain their metadata inside
+the dependency JARs distributed under lib/ in the plugin JAR.
