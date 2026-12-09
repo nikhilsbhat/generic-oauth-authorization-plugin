@@ -2,9 +2,11 @@
 
 This guide installs the plugin on an existing GoCD server. The plugin targets GoCD 26.1.0 or later and has been tested with stock GoCD 26.1.0 and Keycloak 26.8.2. To try it in a disposable Docker stack first, follow the [local setup guide](dev/gocd/README.md).
 
-## 1. Build the plugin JAR
+## 1. Get the plugin JAR
 
-From the repository root, use the bundled Gradle wrapper with a supported JDK (17 or newer).
+Download the plugin JAR from the assets of the version you want on the [GitHub Releases page](https://github.com/nikhilsbhat/generic-oauth-authorization-plugin/releases).
+
+To build an unreleased version from source, open the repository root and use the bundled Gradle wrapper with a supported JDK (17 or newer).
 
 ```sh
 ./gradlew clean build

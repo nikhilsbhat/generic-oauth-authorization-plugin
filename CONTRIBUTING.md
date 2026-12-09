@@ -8,4 +8,23 @@ For changes to authentication or authorization, add tests demonstrating both per
 
 Pull requests should explain the resulting behavior, compatibility implications, and validation performed. New provider compatibility claims need a reproducible configuration and live verification; generic protocol tests alone do not prove compatibility with every provider.
 
-There is no automatic release/publishing workflow yet. Before publishing, choose the public repository/vendor URL, verify the JAR in GoCD, review dependency/security updates, and document supported versions and known limitations.
+## Publish a GitHub Release
+
+Gradle builds the GoCD plugin JAR. JReleaser generates the release notes and checksums and uploads the release assets to GitHub. The version in `build.gradle` determines the JAR name and release tag.
+
+1. Set `version` in `build.gradle` and commit the change if you are bumping the version. Confirm the release commit has passed CI.
+2. Preview the release locally from a checkout with the GitHub `origin` configured. A placeholder token is sufficient for this dry run.
+
+   ```sh
+   JRELEASER_DRY_RUN=true JRELEASER_GITHUB_TOKEN=dry-run ./gradlew clean build jreleaserFullRelease
+   ```
+
+3. Push the release commit and its matching tag. For version `0.1.0`, run these commands from the commit you intend to release.
+
+   ```sh
+   git push origin main
+   git tag -a v0.1.0 -m "Release v0.1.0"
+   git push origin v0.1.0
+   ```
+
+4. Follow the **Release** workflow in GitHub Actions. It checks out the tag, runs a clean build and tests, verifies the JAR filename matches the tag, and publishes using the workflow's `GITHUB_TOKEN` with `contents: write` permission. The installable JAR appears under **Assets** on the [Releases page](https://github.com/nikhilsbhat/generic-oauth-authorization-plugin/releases).

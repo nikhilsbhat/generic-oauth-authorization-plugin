@@ -1,5 +1,6 @@
 plugins {
     id 'java'
+    id 'org.jreleaser' version '1.27.0'
 }
 
 group = 'cd.go.authorization'
@@ -59,3 +60,23 @@ tasks.register('verifyPluginJar') {
     }
 }
 check.dependsOn verifyPluginJar
+
+jreleaser {
+    project {
+        description = 'Generic OpenID Connect authorization plugin for GoCD'
+        authors = ['GoCD OIDC contributors']
+        license = 'Apache-2.0'
+    }
+    release {
+        github {
+            tagName = 'v{{projectVersion}}'
+            releaseName = 'v{{projectVersion}}'
+            skipTag = true
+        }
+    }
+    files {
+        artifact {
+            path = tasks.jar.archiveFile.get().asFile
+        }
+    }
+}
