@@ -1,5 +1,10 @@
 # GoCD Generic OIDC Authorization Plugin
 
+[![shields](https://img.shields.io/badge/license-MIT-blue)](https://github.com/nikhilsbhat/generic-oauth-authorization-plugin/blob/master/LICENSE)
+[![shields](https://godoc.org/github.com/nikhilsbhat/generic-oauth-authorization-plugin?status.svg)](https://godoc.org/github.com/nikhilsbhat/generic-oauth-authorization-plugin)
+[![shields](https://img.shields.io/github/v/tag/nikhilsbhat/generic-oauth-authorization-plugin.svg)](https://github.com/nikhilsbhat/generic-oauth-authorization-plugin/tags)
+[![shields](https://img.shields.io/github/downloads/nikhilsbhat/generic-oauth-authorization-plugin/total.svg)](https://github.com/nikhilsbhat/generic-oauth-authorization-plugin/releases)
+
 A native GoCD authorization plugin for standards-compliant OpenID Connect providers. Authenticate through your identity provider, map its groups to GoCD roles, and keep GoCD responsible for permissions on pipelines, configuration repositories, environments, and other resources.
 
 The plugin uses OIDC discovery and configurable claim mappings. To connect another issuer, register a client with that provider and configure its issuer URL, client credentials, scopes, and claims in GoCD. The provider must support Authorization Code flow with PKCE S256 and issue signed ID tokens using a configured signing algorithm.
