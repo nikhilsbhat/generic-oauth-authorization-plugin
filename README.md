@@ -2,7 +2,7 @@
 
 A native GoCD authorization plugin for standards-compliant OpenID Connect providers. Authenticate through your identity provider, map its groups to GoCD roles, and keep GoCD responsible for permissions on pipelines, configuration repositories, environments, and other resources.
 
-Version **0.1.0** uses OIDC discovery and configurable claim mappings. To connect another issuer, register a client with that provider and configure its issuer URL, client credentials, scopes, and claims in GoCD. The provider must support Authorization Code flow with PKCE S256 and issue signed ID tokens using a configured signing algorithm.
+The plugin uses OIDC discovery and configurable claim mappings. To connect another issuer, register a client with that provider and configure its issuer URL, client credentials, scopes, and claims in GoCD. The provider must support Authorization Code flow with PKCE S256 and issue signed ID tokens using a configured signing algorithm.
 
 **Tested providers:** Keycloak 26.8.2 is the only provider tested end to end so far. The local integration checks use stock GoCD 26.1.0 and cover seven OIDC accounts, pipeline access decisions, and fresh sign-in after GoCD logout. Other issuers meeting the requirements below are expected to work and still need provider-specific verification.
 
@@ -33,7 +33,7 @@ Requires a JDK supported by the bundled Gradle release (17 or newer; locally bui
 ./gradlew clean build
 ```
 
-The plugin JAR is `build/libs/generic-oauth-authorization-plugin-0.1.0.jar`. Runtime dependencies are included under `lib/`, following the GoCD plugin layout; the GoCD API is excluded. `check` verifies the JAR layout as well as running tests.
+The plugin JAR is `build/libs/generic-oauth-authorization-plugin-<version>.jar`. Runtime dependencies are included under `lib/`, following the GoCD plugin layout; the GoCD API is excluded. `check` verifies the JAR layout as well as running tests.
 
 The descriptor targets **GoCD 26.1.0 or later**, with authorization extension API **2.0**. Older GoCD compatibility is not claimed. Install the JAR in the GoCD server's `plugins/external` directory and check **Admin → Plugins**. Set GoCD's externally visible site URL to HTTPS before configuring login.
 

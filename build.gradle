@@ -4,7 +4,24 @@ plugins {
 }
 
 group = 'cd.go.authorization'
-version = '0.1.0'
+// A tag push selects the triggering tag, even if the commit has other tags.
+def releasePattern = ~/v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?/
+def releaseTag = null
+if (System.getenv('GITHUB_REF_TYPE') == 'tag') {
+    releaseTag = System.getenv('GITHUB_REF_NAME')
+    if (!(releaseTag ==~ releasePattern)) {
+        throw new GradleException("Expected a release tag such as v0.0.1, got ${releaseTag}")
+    }
+} else if (file('.git').exists()) {
+    def tags = providers.exec {
+        commandLine 'git', 'tag', '--points-at', 'HEAD'
+    }.standardOutput.asText.get().readLines().findAll { it ==~ releasePattern }
+    if (tags.size() > 1) {
+        throw new GradleException("Multiple release tags on HEAD: ${tags.join(', ')}")
+    }
+    releaseTag = tags ? tags.first() : null
+}
+version = releaseTag ? releaseTag.substring(1) : '0.0.0-SNAPSHOT'
 
 repositories { mavenCentral() }
 
@@ -34,6 +51,7 @@ dependencies {
 test { useJUnitPlatform() }
 def pluginVersion = project.version.toString()
 processResources {
+    inputs.property('pluginVersion', pluginVersion)
     filesMatching('plugin.xml') { expand(pluginVersion: pluginVersion) }
 }
 jar {

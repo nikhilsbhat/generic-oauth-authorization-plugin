@@ -63,11 +63,8 @@ mock/publish:
 publish:
 	@test -n "$${JRELEASER_GITHUB_TOKEN:-$$GITHUB_TOKEN}" || { echo "Set JRELEASER_GITHUB_TOKEN or GITHUB_TOKEN to publish." >&2; exit 1; }
 	@test -z "$$(git status --porcelain)" || { echo "Commit your release changes first or use make mock/publish." >&2; exit 1; }
+	@git tag --points-at HEAD | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$$' || { echo "Tag HEAD with a release version such as v0.0.1 before publishing." >&2; exit 1; }
 	$(GRADLE) clean build
-	@set -- build/libs/generic-oauth-authorization-plugin-*.jar; \
-	version=$${1#build/libs/generic-oauth-authorization-plugin-}; \
-	tag=v$${version%.jar}; \
-	git tag --points-at HEAD | grep -Fxq "$$tag" || { echo "HEAD must be tagged $$tag to publish." >&2; exit 1; }
 	@JRELEASER_GITHUB_TOKEN="$${JRELEASER_GITHUB_TOKEN:-$$GITHUB_TOKEN}" $(GRADLE) jreleaserFullRelease
 
 oidc/up:

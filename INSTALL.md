@@ -12,7 +12,7 @@ To build an unreleased version from source, open the repository root and use the
 ./gradlew clean build
 ```
 
-The build runs the tests, verifies the package layout, and produces `build/libs/generic-oauth-authorization-plugin-0.1.0.jar`. Transfer this JAR to the GoCD server if you built it on another machine.
+The build runs the tests, verifies the package layout, and produces `build/libs/generic-oauth-authorization-plugin-<version>.jar`. Transfer this JAR to the GoCD server if you built it on another machine.
 
 ## 2. Install it on the GoCD server
 
