@@ -4,7 +4,7 @@ TRIVY ?= trivy
 GOCD_COMPOSE = docker compose --project-name gocd-auth-dev --project-directory dev/gocd --file dev/gocd/compose.yaml
 OIDC_COMPOSE = docker compose --project-name gocd-oidc-dev --project-directory dev/oidc --file dev/oidc/compose.yaml
 
-.PHONY: help security security/code security/deps lint test build gocd/job gocd/check gocd/up gocd/prepare gocd/down gocd/purge gocd/reset gocd/logs gocd/status gocd/config gocd/agent oidc/up oidc/down oidc/purge oidc/reset oidc/logs oidc/status oidc/config oidc/check oidc/roles oidc/test-mappings
+.PHONY: help local/check local/build mock/publish publish security security/code security/deps lint test build gocd/job gocd/check gocd/up gocd/prepare gocd/down gocd/purge gocd/reset gocd/logs gocd/status gocd/config gocd/agent oidc/up oidc/down oidc/purge oidc/reset oidc/logs oidc/status oidc/config oidc/check oidc/roles oidc/test-mappings
 
 help:
 	@printf '%s\n' \
@@ -12,6 +12,10 @@ help:
 	  'make lint         Check main and test Java sources for compiler warnings' \
 	  'make test         Run the plugin test suite' \
 	  'make build        Build and verify the plugin JAR' \
+	  'make local/check  Run Java lint, tests and JAR verification' \
+	  'make local/build  Build the verified plugin JAR (alias for build)' \
+	  'make mock/publish Build and preview the GitHub release locally' \
+	  'make publish      Publish the tagged commit to GitHub with JReleaser' \
 	  'make gocd/up      Build plugin and start disposable GoCD + Keycloak' \
 	  'make gocd/agent   Also start an auto-registering test agent' \
 	  'make gocd/reset   Recreate GoCD stack from repo configuration' \
@@ -45,8 +49,26 @@ lint:
 test:
 	$(GRADLE) test
 
+local/check:
+	$(GRADLE) -PcompilerLint check
+
+local/build: build
+
 build:
 	$(GRADLE) build
+
+mock/publish:
+	JRELEASER_DRY_RUN=true JRELEASER_GITHUB_TOKEN=dry-run $(GRADLE) clean build jreleaserFullRelease
+
+publish:
+	@test -n "$${JRELEASER_GITHUB_TOKEN:-$$GITHUB_TOKEN}" || { echo "Set JRELEASER_GITHUB_TOKEN or GITHUB_TOKEN to publish." >&2; exit 1; }
+	@test -z "$$(git status --porcelain)" || { echo "Commit your release changes first or use make mock/publish." >&2; exit 1; }
+	$(GRADLE) clean build
+	@set -- build/libs/generic-oauth-authorization-plugin-*.jar; \
+	version=$${1#build/libs/generic-oauth-authorization-plugin-}; \
+	tag=v$${version%.jar}; \
+	git tag --points-at HEAD | grep -Fxq "$$tag" || { echo "HEAD must be tagged $$tag to publish." >&2; exit 1; }
+	@JRELEASER_GITHUB_TOKEN="$${JRELEASER_GITHUB_TOKEN:-$$GITHUB_TOKEN}" $(GRADLE) jreleaserFullRelease
 
 oidc/up:
 	$(OIDC_COMPOSE) up --detach --wait --wait-timeout 180

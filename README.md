@@ -162,7 +162,8 @@ GoCD schedules reauthentication; the plugin cannot make a group change take effe
 - **ID token mode:** use the validated initial ID token for the first authentication only while it remains unexpired. If the callback-to-authentication handoff is delayed past expiry, refresh before using its groups. Every subsequent authentication refreshes tokens and requires a new, validated ID token. Missing refresh tokens, omitted new ID tokens, refresh failures, or changed subjects fail closed and require a new login.
 - Group freshness ultimately depends on the provider's UserInfo/refresh behavior. A provider returning stale claims cannot give immediate revocation. ID token mode does not independently detect a disabled account before token expiry; configure the provider's refresh/revocation policies accordingly.
 - Any failed authentication invalidates that plugin session. Changes to authentication settings invalidate its sessions. Username or subject changes require a new login.
-- GoCD receives only an opaque bearer session handle, not provider access/refresh tokens. Tokens remain in bounded process memory: 1,000 pending logins (five minutes each), 10,000 authenticated sessions. Capacity exhaustion rejects new sessions rather than evicting active users.
+- GoCD receives an opaque session handle. The plugin keeps up to 1,000 pending logins for five minutes and 10,000 authenticated sessions until their configured deadline. Pending logins have a 64 KiB per-entry and 4 MiB total budget. Authenticated sessions have a 256 KiB per-entry and 32 MiB total budget. These budgets estimate retained strings and object overhead. Concurrent HTTP responses, temporary claim parsing, and GoCD's own session data also consume heap.
+- UserInfo mode retains the subject, username, tokens, and session bookkeeping. ID-token mode also keeps the mapped identity until the initial authentication, then obtains fresh claims on reauthentication. Store lookups and insertions reclaim expired entries in expiry order. An idle store is cleaned on its next access. Capacity exhaustion rejects new sessions. A refresh that exceeds its budget invalidates the affected session.
 - Restarting GoCD, reloading the plugin, or reaching the absolute session lifetime requires login again. Sessions are not persisted/shared between server instances. Logout is managed by GoCD; provider single logout, token revocation on logout, and back-channel logout are not implemented.
 - Discovery and JWKS are fetched during authentication; key changes are picked up without a stale key cache. Provider outages deny authentication. This is deliberately simple and may require caching work for large deployments.
 
@@ -175,11 +176,16 @@ make security  # Scan production Java code and bundled dependencies (Docker and 
 make lint   # Check main and test Java sources for compiler warnings
 make test   # Run the plugin test suite
 make build  # Package the plugin and verify the JAR layout
+make local/check  # Run compiler lint, tests and JAR verification
+make local/build  # Alias for make build
+make mock/publish  # Preview the release locally with JReleaser
 ```
 
 The layout mirrors the reference plugin: `OidcPlugin` is the extension entry point; `requests` contains GoCD request models; `executors` handles configuration and authentication; `models` contains settings, identity claims, and role mapping. `OidcClient` owns discovery, transport, and JOSE verification; `SessionStore` owns bounded temporary state.
 
 Tests use an in-process HTTP OIDC provider with RSA-signed tokens. They cover login, PKCE, state/replay, claims/signatures, UserInfo subject binding, group removal, role isolation, refresh rotation, configuration changes, and native GoCD configuration requests. CI also builds on Java 17, 21, and 25.
+
+For manual GitHub publication from a tagged checkout, see [make publish](CONTRIBUTING.md#publish-from-a-local-checkout).
 
 Before a public release, verify installation and reauthentication against a real GoCD instance and at least one OIDC provider, including the LDAP migration and API-token limitations above. See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
 

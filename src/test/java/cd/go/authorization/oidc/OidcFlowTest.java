@@ -19,6 +19,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.*;
 import java.util.*;
+import java.util.concurrent.*;
 import java.util.function.Consumer;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -27,7 +28,7 @@ class OidcFlowTest {
     private static final Gson JSON = new Gson();
     private static RSAKey signingKey;
     private static final class MutableClock extends Clock {
-        private Instant now = Instant.parse("2026-12-07T12:00:00Z");
+        private volatile Instant now = Instant.parse("2026-12-07T12:00:00Z");
         @Override public ZoneId getZone() { return ZoneOffset.UTC; }
         @Override public Clock withZone(ZoneId zone) { return Clock.fixed(now, zone); }
         @Override public Instant instant() { return now; }
@@ -47,6 +48,7 @@ class OidcFlowTest {
     private boolean badUserinfoSubject;
     private boolean omitRefreshIdToken;
     private boolean omitRefreshToken;
+    private String refreshTokenOverride;
     private long idTokenLifetime = 3600;
     private long accessTokenLifetime = 3600;
     private boolean unverifiedEmail;
@@ -104,6 +106,7 @@ class OidcFlowTest {
                 Map<String, Object> response = new LinkedHashMap<>(Map.of("access_token", "access-token", "token_type", "Bearer",
                     "refresh_token", "refresh-" + (refreshCalls + 1), "expires_in", 3600));
                 response.put("expires_in", accessTokenLifetime);
+                if (refreshTokenOverride != null) response.put("refresh_token", refreshTokenOverride);
                 if (omitRefreshToken) response.remove("refresh_token");
                 if (!(refresh && omitRefreshIdToken)) response.put("id_token", token(tokenModifier));
                 respond(exchange, 200, JSON.toJson(response));
@@ -325,6 +328,109 @@ class OidcFlowTest {
         assertEquals(List.of(), authenticate(credentials).get("roles"));
         assertEquals(2, refreshCalls);
     }
+    @Test void concurrentUserInfoRequestsRotateAnExpiredTokenOnce() throws Exception {
+        accessTokenLifetime = 120;
+        var credentials = credentials();
+        authenticate(credentials);
+        clock.advance(121);
+        currentGroups = List.of("engineering");
+
+        int callers = 4;
+        var start = new CyclicBarrier(callers);
+        var pool = Executors.newFixedThreadPool(callers);
+        try {
+            List<Future<Map<String, Object>>> results = new ArrayList<>();
+            for (int i = 0; i < callers; i++) {
+                results.add(pool.submit(() -> {
+                    start.await(5, TimeUnit.SECONDS);
+                    return authenticate(credentials);
+                }));
+            }
+            for (var result : results)
+                assertEquals(List.of("pipeline-deployers"), result.get(15, TimeUnit.SECONDS).get("roles"));
+            assertEquals(1, refreshCalls);
+        } finally {
+            pool.shutdownNow();
+        }
+        clock.advance(121);
+        assertEquals(List.of("pipeline-deployers"), authenticate(credentials).get("roles"));
+        assertEquals(2, refreshCalls);
+    }
+
+    @Test void refreshCannotExtendSessionPastItsAbsoluteDeadline() throws Exception {
+        settings.put("GroupsSource", "id_token");
+        settings.put("SessionMaxSeconds", "60");
+        var credentials = credentials();
+        authenticate(credentials);
+        clock.advance(59);
+        tokenModifier = builder -> clock.advance(1);
+        assertThrows(IllegalArgumentException.class, () -> authenticate(credentials));
+        assertEquals(1, refreshCalls);
+        assertThrows(IllegalArgumentException.class, () -> authenticate(credentials));
+        assertEquals(1, refreshCalls);
+    }
+
+    @Test void expiryReclaimsSharedDeadlinesWithoutRemovingLaterSessions() {
+        var store = new SessionStore<String>(clock, 4, 10, 10);
+        long start = clock.instant().getEpochSecond();
+        String survivor = store.put("survivor", start + 120, 2);
+        String first = store.put("first", start + 60, 3);
+        String second = store.put("second", start + 60, 3);
+        String consumed = store.put("one-use", start + 60, 2);
+        assertEquals("one-use", store.consume(consumed));
+        store.resize(first, 5);
+        clock.advance(59);
+        assertThrows(IllegalArgumentException.class, () -> store.put("too early", start + 120, 1));
+        clock.advance(1);
+        String replacement = store.put("replacement", start + 120, 8);
+        assertThrows(IllegalArgumentException.class, () -> store.get(first));
+        assertThrows(IllegalArgumentException.class, () -> store.resize(second, 1));
+        assertEquals("survivor", store.get(survivor));
+        assertEquals("replacement", store.get(replacement));
+        assertThrows(IllegalArgumentException.class, () -> store.put("over budget", start + 120, 1));
+    }
+
+    @Test void oversizedRotatedTokenInvalidatesOnlyItsSession() throws Exception {
+        accessTokenLifetime = 120;
+        var first = credentials();
+        clock.advance(121);
+        var second = credentials();
+        // The second login replaced the fixture nonce. Exercise the size limit independently.
+        omitRefreshIdToken = true;
+        refreshTokenOverride = "x".repeat(150_000);
+        assertThrows(IllegalArgumentException.class, () -> authenticate(first));
+        refreshTokenOverride = null;
+        assertThrows(IllegalArgumentException.class, () -> authenticate(first));
+        assertNotNull(authenticate(second).get("user"));
+    }
+
+    @Test void idTokenModeKeepsOnlyMappedClaimsForFirstAuthentication() throws Exception {
+        settings.put("GroupsSource", "id_token");
+        tokenModifier = builder -> builder.claim("unused", "x".repeat(150_000));
+        var credentials = credentials();
+        assertEquals(2, ((List<?>) authenticate(credentials).get("roles")).size());
+    }
+
+    @Test void mappedIdTokenProfileSurvivesCompactionAndUpdatesOnRefresh() throws Exception {
+        settings.put("GroupsSource", "id_token");
+        settings.put("GroupsClaim", "realm.roles");
+        settings.put("DisplayNameClaim", "profile.label");
+        tokenModifier = b -> b.claim("realm", Map.of("roles", List.of("engineering", "platform")))
+            .claim("profile", Map.of("label", "Alice Example"));
+        var credentials = credentials();
+        var first = authenticate(credentials);
+        assertEquals(Map.of("username", "alice", "display_name", "Alice Example", "email_id", "alice@example.com"), first.get("user"));
+        assertEquals(List.of("pipeline-deployers", "configrepo-admins"), first.get("roles"));
+        assertEquals(0, refreshCalls);
+
+        tokenModifier = b -> b.claim("realm", Map.of("roles", List.of("engineering")))
+            .claim("profile", Map.of("label", "Alice Updated"));
+        var refreshed = authenticate(credentials);
+        assertEquals(Map.of("username", "alice", "display_name", "Alice Updated", "email_id", "alice@example.com"), refreshed.get("user"));
+        assertEquals(List.of("pipeline-deployers"), refreshed.get("roles"));
+        assertEquals(1, refreshCalls);
+    }
+
     @Test void idTokenGroupsRequireNewIdTokenOnReauthentication() throws Exception {
         settings.put("GroupsSource", "id_token");
         var credentials = credentials(); authenticate(credentials); omitRefreshIdToken = true;

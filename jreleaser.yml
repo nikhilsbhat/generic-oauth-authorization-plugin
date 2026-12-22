@@ -1,0 +1,22 @@
+project:
+  name: generic-oauth-authorization-plugin
+  description: Generic OpenID Connect authorization plugin for GoCD
+  authors:
+    - GoCD OIDC contributors
+  license: Apache-2.0
+
+release:
+  github:
+    owner: nikhilsbhat
+    name: generic-oauth-authorization-plugin
+    tagName: 'v{{projectVersion}}'
+    releaseName: 'v{{projectVersion}}'
+    skipTag: true
+
+files:
+  artifacts:
+    - path: 'build/libs/{{projectName}}-{{projectVersion}}.jar'
+
+checksum:
+  algorithms:
+    - SHA-256

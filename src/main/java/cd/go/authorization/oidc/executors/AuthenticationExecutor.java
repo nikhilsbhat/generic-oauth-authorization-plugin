@@ -13,16 +13,31 @@ public final class AuthenticationExecutor {
     private record Pending(String configId, String fingerprint, String state, String nonce, String verifier, String callback) {}
     private static final class Session {
         final String configId, fingerprint, nonce, subject, username;
-        JsonObject idClaims;
+        Identity initialIdentity;
         String accessToken, refreshToken;
-        long accessExpiresAt;
-        boolean firstAuthentication = true;
-        Session(Pending login, JsonObject tokens, JsonObject claims, long expiresAt, String username) {
+        long accessExpiresAt, initialIdExpiresAt;
+        Session(Pending login, JsonObject tokens, Identity identity, long expiresAt, long idExpiresAt, boolean idTokenGroups) {
             configId = login.configId(); fingerprint = login.fingerprint(); nonce = login.nonce();
-            subject = Identity.required(claims, "sub"); this.username = username;
-            idClaims = claims; accessToken = Identity.required(tokens, "access_token");
+            subject = identity.subject(); username = identity.username();
+            initialIdentity = idTokenGroups ? identity : null;
+            initialIdExpiresAt = idExpiresAt;
+            accessToken = Identity.required(tokens, "access_token");
             refreshToken = Identity.string(tokens, "refresh_token"); accessExpiresAt = expiresAt;
         }
+        long weight(String access, String refresh, Identity initial) {
+            long bytes = 512 + stringBytes(configId, fingerprint, nonce, subject, username, access, refresh);
+            if (initial != null) {
+                bytes += stringBytes(initial.displayName(), initial.email());
+                for (String group : initial.groups()) bytes += 64 + stringBytes(group);
+            }
+            return bytes;
+        }
+    }
+    // Budget for retained content and estimated overhead, independent of JVM object layout.
+    private static long stringBytes(String... values) {
+        long bytes = 0;
+        for (String value : values) bytes += 48L + 2L * value.length();
+        return bytes;
     }
     private final OidcClient client;
     private final Clock clock;
@@ -30,8 +45,8 @@ public final class AuthenticationExecutor {
     private final SessionStore<Session> sessions;
     public AuthenticationExecutor(OidcClient client, Clock clock) {
         this.client = client; this.clock = clock;
-        pending = new SessionStore<>(clock, 1000);
-        sessions = new SessionStore<>(clock, 10000);
+        pending = new SessionStore<>(clock, 1000, 64 * 1024, 4 * 1024 * 1024);
+        sessions = new SessionStore<>(clock, 10000, 256 * 1024, 32 * 1024 * 1024);
     }
 
     public Map<String, Object> authorizationUrl(Login request) throws Exception {
@@ -56,7 +71,8 @@ public final class AuthenticationExecutor {
         parameters.put("nonce", login.nonce());
         parameters.put("code_challenge", Base64.getUrlEncoder().withoutPadding().encodeToString(digest));
         parameters.put("code_challenge_method", "S256");
-        String handle = pending.put(login, clock.instant().plusSeconds(300).getEpochSecond());
+        String handle = pending.put(login, clock.instant().plusSeconds(300).getEpochSecond(),
+            512 + stringBytes(login.configId(), login.fingerprint(), login.state(), login.nonce(), login.verifier(), login.callback()));
         String separator = metadata.authorizationEndpoint().contains("?") ? "&" : "?";
         return Map.of("authorization_server_url", metadata.authorizationEndpoint() + separator + OidcClient.form(parameters),
             "auth_session", Map.of("login_handle", handle));
@@ -84,10 +100,13 @@ public final class AuthenticationExecutor {
         JsonObject claims = client.validateIdToken(config, metadata, Identity.required(tokens, "id_token"),
             login.nonce(), true, Identity.required(tokens, "access_token"));
         long expiresAt = client.tokenExpiry(tokens);
-        JsonObject profile = profile(config, metadata, claims, Identity.required(tokens, "access_token"));
-        Identity identity = identity(config, profile, claims);
-        Session session = new Session(login, tokens, claims, expiresAt, identity.username());
-        String handle = sessions.put(session, clock.instant().plusSeconds(config.sessionMaxSeconds()).getEpochSecond());
+        boolean idTokenGroups = config.get("GroupsSource").equals("id_token");
+        JsonObject profile = idTokenGroups ? claims : client.userinfo(config, metadata,
+            Identity.required(tokens, "access_token"), Identity.required(claims, "sub"));
+        Identity identity = Identity.from(profile, profile, config);
+        Session session = new Session(login, tokens, identity, expiresAt, claims.get("exp").getAsLong(), idTokenGroups);
+        String handle = sessions.put(session, clock.instant().plusSeconds(config.sessionMaxSeconds()).getEpochSecond(),
+            session.weight(session.accessToken, session.refreshToken, session.initialIdentity));
         return Map.of("session_handle", handle, "auth_config_id", auth.id());
     }
 
@@ -106,19 +125,24 @@ public final class AuthenticationExecutor {
                 if (!session.fingerprint.equals(config.fingerprint())) throw new IllegalArgumentException("Configuration changed; sign in again");
                 OidcClient.Metadata metadata = client.discover(config);
                 boolean idTokenGroups = config.get("GroupsSource").equals("id_token");
-                boolean freshGroupsRequired = idTokenGroups && (!session.firstAuthentication || idTokenExpired(session));
+                Identity identity = session.initialIdentity;
+                boolean freshGroupsRequired = idTokenGroups && (identity == null || session.initialIdExpiresAt <= clock.instant().getEpochSecond());
                 if (session.accessExpiresAt <= clock.instant().plusSeconds(30).getEpochSecond() || freshGroupsRequired)
-                    refresh(config, metadata, session, idTokenGroups);
-                JsonObject profile = profile(config, metadata, session.idClaims, session.accessToken);
-                Identity identity = identity(config, profile, session.idClaims);
+                    identity = refresh(handle, config, metadata, session, idTokenGroups);
+                if (!idTokenGroups) {
+                    JsonObject profile = client.userinfo(config, metadata, session.accessToken, session.subject);
+                    identity = Identity.from(profile, profile, config);
+                }
                 if (!session.subject.equals(identity.subject()) || !session.username.equals(identity.username()))
                     throw new IllegalArgumentException("Identity changed; sign in again");
-                // A callback can be delayed before GoCD's first authentication request, and
-                // provider calls can cross the absolute session/token expiry boundary.
-                if (idTokenGroups && idTokenExpired(session))
+                if (idTokenGroups && session.initialIdExpiresAt <= clock.instant().getEpochSecond())
                     throw new IllegalArgumentException("ID token expired; sign in again");
-                sessions.get(handle);
-                session.firstAuthentication = false;
+                if (session.initialIdentity != null) {
+                    session.initialIdentity = null;
+                    sessions.resize(handle, session.weight(session.accessToken, session.refreshToken, null));
+                } else {
+                    sessions.get(handle); // Provider I/O may have crossed the absolute session expiry.
+                }
                 return Map.of("user", identity.goUser(), "roles", RoleMapper.roles(session.configId, identity.groups(), request.role_configs()));
             } catch (Exception e) {
                 sessions.remove(handle); // Never retain authorization after a failed revalidation.
@@ -127,32 +151,29 @@ public final class AuthenticationExecutor {
         }
     }
 
-    private boolean idTokenExpired(Session session) {
-        return session.idClaims.get("exp").getAsLong() <= clock.instant().getEpochSecond();
-    }
-
-    private void refresh(OidcConfiguration config, OidcClient.Metadata metadata, Session session, boolean requireIdToken) throws Exception {
+    private Identity refresh(String handle, OidcConfiguration config, OidcClient.Metadata metadata,
+                             Session session, boolean requireIdToken) throws Exception {
         if (session.refreshToken.isBlank()) throw new IllegalArgumentException("Fresh tokens required; sign in again");
         JsonObject tokens = client.token(config, metadata, Map.of("grant_type", "refresh_token", "refresh_token", session.refreshToken));
         String accessToken = Identity.required(tokens, "access_token");
+        Identity identity = null;
         if (tokens.has("id_token")) {
             JsonObject claims = client.validateIdToken(config, metadata, Identity.required(tokens, "id_token"), session.nonce, false, accessToken);
             if (!session.subject.equals(Identity.required(claims, "sub"))) throw new IllegalArgumentException("Refreshed token subject mismatch");
-            session.idClaims = claims;
+            if (requireIdToken) {
+                identity = Identity.from(claims, claims, config);
+                session.initialIdExpiresAt = claims.get("exp").getAsLong();
+            }
         } else if (requireIdToken) throw new IllegalArgumentException("Fresh ID token required to revalidate groups");
+        String refreshToken = tokens.has("refresh_token") ? Identity.required(tokens, "refresh_token") : session.refreshToken;
+        session.initialIdentity = null;
+        sessions.resize(handle, session.weight(accessToken, refreshToken, null));
         session.accessExpiresAt = client.tokenExpiry(tokens);
         session.accessToken = accessToken;
-        if (tokens.has("refresh_token")) session.refreshToken = Identity.required(tokens, "refresh_token");
+        session.refreshToken = refreshToken;
+        return identity;
     }
 
-    private JsonObject profile(OidcConfiguration config, OidcClient.Metadata metadata, JsonObject claims, String accessToken) throws Exception {
-        if (!config.get("GroupsSource").equals("userinfo")) return claims;
-        // Treat UserInfo as authoritative, rather than merging old groups/email verification from ID tokens.
-        return client.userinfo(config, metadata, accessToken, Identity.required(claims, "sub"));
-    }
-    private static Identity identity(OidcConfiguration config, JsonObject profile, JsonObject claims) {
-        return Identity.from(profile, config.get("GroupsSource").equals("userinfo") ? profile : claims, config);
-    }
     private static AuthConfig find(List<AuthConfig> configs, String id) {
         if (configs == null) throw new IllegalArgumentException("Missing authentication configuration");
         return configs.stream().filter(config -> Objects.equals(config.id(), id)).findFirst()

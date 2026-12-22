@@ -90,12 +90,27 @@ class ConfigurationAndRolesTest {
     }
     @Test void sessionHandlesAreOneUseWhenConsumedAndCapacityIsBounded() {
         Clock clock = Clock.fixed(Instant.parse("2026-12-07T12:00:00Z"), ZoneOffset.UTC);
-        var store = new SessionStore<String>(clock, 1);
-        String handle = store.put("value", clock.instant().plusSeconds(60).getEpochSecond());
-        assertThrows(Exception.class, () -> store.put("extra", clock.instant().plusSeconds(60).getEpochSecond()));
+        var store = new SessionStore<String>(clock, 1, 10, 10);
+        String handle = store.put("value", clock.instant().plusSeconds(60).getEpochSecond(), 5);
+        assertThrows(Exception.class, () -> store.put("extra", clock.instant().plusSeconds(60).getEpochSecond(), 5));
         assertEquals("value", store.consume(handle));
         assertThrows(Exception.class, () -> store.consume(handle));
-        String expired = store.put("expired", clock.instant().minusSeconds(1).getEpochSecond());
+        String expired = store.put("expired", clock.instant().minusSeconds(1).getEpochSecond(), 5);
         assertThrows(Exception.class, () -> store.get(expired));
+    }
+    @Test void weightsAreReleasedOnResizeRemovalAndExpiry() {
+        Clock clock = Clock.fixed(Instant.EPOCH, ZoneOffset.UTC);
+        var store = new SessionStore<String>(clock, 4, 8, 10);
+        String first = store.put("first", 100, 6);
+        assertThrows(IllegalArgumentException.class, () -> store.put("oversized", 200, 9));
+        String second = store.put("second", 200, 4);
+        assertThrows(IllegalArgumentException.class, () -> store.resize(second, 5));
+        assertEquals("first", store.get(first));
+        store.resize(first, 2);
+        store.resize(second, 8);
+        store.remove(second);
+        store.put("expired", -1, 8);
+        assertEquals("first", store.get(first));
+        store.put("replacement", 100, 8);
     }
 }
