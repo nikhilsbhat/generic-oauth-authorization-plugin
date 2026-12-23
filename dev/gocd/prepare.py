@@ -47,10 +47,6 @@ def main():
     generated.mkdir(exist_ok=True)
     ET.indent(tree)
     tree.write(generated / "cruise-config.xml", encoding="utf-8", xml_declaration=True)
-    jars = list((ROOT / "build/libs").glob("generic-oauth-authorization-plugin-*.jar"))
-    if len(jars) != 1:
-        raise RuntimeError("Expected one built plugin JAR; run ./gradlew clean jar")
-    shutil.copy2(jars[0], generated / "plugin.jar")
     material = generated / "material"
     material.mkdir(exist_ok=True)
     shutil.copy2(HERE / "material/smoke.sh", material / "smoke.sh")

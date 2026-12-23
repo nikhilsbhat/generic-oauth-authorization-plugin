@@ -1,10 +1,12 @@
 # Install Generic OIDC Authorization for GoCD
 
-This guide installs the plugin on an existing GoCD server. The plugin targets GoCD 26.1.0 or later and has been tested with stock GoCD 26.1.0 and Keycloak 26.8.2. To try it in a disposable Docker stack first, follow the [local setup guide](dev/gocd/README.md).
+This guide installs the plugin on an existing GoCD server. The plugin requires GoCD 25.1.0 or later. Integration checks passed with Keycloak 26.8.2 on GoCD 25.1.0 and 26.1.0. To try it in a disposable Docker stack first, follow the [local setup guide](dev/gocd/README.md).
 
 ## 1. Get the plugin JAR
 
 Download the plugin JAR from the assets of the version you want on the [GitHub Releases page](https://github.com/nikhilsbhat/generic-oauth-authorization-plugin/releases).
+
+The v0.0.1 JAR requires GoCD 26.1.0. For GoCD 25.x, use a release that targets 25.1.0 or build from this source tree.
 
 To build an unreleased version from source, open the repository root and use the bundled Gradle wrapper with a supported JDK (17 or newer).
 

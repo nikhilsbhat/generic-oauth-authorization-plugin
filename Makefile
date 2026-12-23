@@ -100,7 +100,7 @@ oidc/test-mappings:
 	./gradlew test --tests '*OidcFixtureTest'
 
 gocd/prepare:
-	$(GRADLE) jar
+	$(GRADLE) stageGoCDPlugin
 	python3 dev/gocd/prepare.py
 
 gocd/config:

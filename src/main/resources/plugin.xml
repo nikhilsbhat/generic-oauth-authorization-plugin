@@ -2,7 +2,7 @@
   <about>
     <name>Generic OIDC Authorization</name>
     <version>${pluginVersion}</version>
-    <target-go-version>26.1.0</target-go-version>
+    <target-go-version>${minimumGoVersion}</target-go-version>
     <description>OpenID Connect authentication and group-based authorization for GoCD.</description>
     <vendor><name>GoCD OIDC contributors</name><url>https://www.gocd.org/</url></vendor>
   </about>

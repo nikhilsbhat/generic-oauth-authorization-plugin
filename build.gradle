@@ -38,11 +38,12 @@ tasks.withType(JavaCompile).configureEach {
     }
 }
 
+def minimumGoVersion = '25.1.0'
 dependencies {
-    compileOnly 'cd.go.plugin:go-plugin-api:26.1.0'
+    compileOnly "cd.go.plugin:go-plugin-api:${minimumGoVersion}"
     implementation 'com.google.code.gson:gson:2.15.0'
     implementation 'com.nimbusds:nimbus-jose-jwt:10.11'
-    testImplementation 'cd.go.plugin:go-plugin-api:26.1.0'
+    testImplementation "cd.go.plugin:go-plugin-api:${minimumGoVersion}"
     testImplementation platform('org.junit:junit-bom:6.1.3')
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
@@ -52,7 +53,8 @@ test { useJUnitPlatform() }
 def pluginVersion = project.version.toString()
 processResources {
     inputs.property('pluginVersion', pluginVersion)
-    filesMatching('plugin.xml') { expand(pluginVersion: pluginVersion) }
+    inputs.property('minimumGoVersion', minimumGoVersion)
+    filesMatching('plugin.xml') { expand(pluginVersion: pluginVersion, minimumGoVersion: minimumGoVersion) }
 }
 jar {
     from('LICENSE')
@@ -61,17 +63,24 @@ jar {
     preserveFileTimestamps = false
     reproducibleFileOrder = true
     manifest {
-        attributes('Go-Version': '26.1.0', 'Plugin-Revision': project.version,
+        attributes('Go-Version': minimumGoVersion, 'Plugin-Revision': project.version,
                    'Implementation-Title': project.name, 'Implementation-Version': project.version,
                    'Source-Compatibility': '17', 'Target-Compatibility': '17')
     }
+}
+
+tasks.register('stageGoCDPlugin', Copy) {
+    from(tasks.named('jar', Jar).flatMap { it.archiveFile })
+    into 'dev/gocd/.generated'
+    rename { 'plugin.jar' }
 }
 
 tasks.register('verifyPluginJar') {
     dependsOn jar
     doLast {
         def entries = zipTree(tasks.jar.archiveFile.get().asFile)
-        assert entries.matching { include 'plugin.xml' }.files.size() == 1
+        def descriptor = entries.matching { include 'plugin.xml' }.singleFile
+        assert descriptor.getText('UTF-8').contains("<target-go-version>${minimumGoVersion}</target-go-version>")
         assert entries.matching { include 'cd/go/authorization/oidc/OidcPlugin.class' }.files.size() == 1
         assert entries.matching { include 'lib/nimbus-jose-jwt-*.jar' }.files.size() == 1
         assert entries.matching { include 'lib/go-plugin-api-*.jar' }.files.empty
