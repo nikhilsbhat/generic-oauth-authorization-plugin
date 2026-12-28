@@ -39,8 +39,8 @@ not on GoCD's username/password form. That form uses `local-admin` /
 See the [account and login-screen table](../oidc/README.md#which-login-should-i-use).
 
 The password-file account is a **local recovery/admin account**. It is separate
-from the OIDC plugin and can be used for test API calls. Its presence does not
-add personal-access-token or password authentication support to the OIDC plugin.
+from the OIDC plugin and can be used for test API calls. OIDC users can create
+personal tokens through the separate refresh configuration described below.
 All passwords and registration keys in this fixture are public development
 credentials; do not expose it or use these values in production.
 
@@ -186,3 +186,9 @@ the check expects Keycloak to reuse the active SSO session.
 It does not yet assert every operate/admin/config-repo permission or every
 provider-specific flow. `make gocd/job` separately verifies agent registration,
 job execution, and artifact transfer. Run the Java suite with `./gradlew build`.
+
+## Personal access token checks
+
+The combined stack enables refresh mode with a generated disposable storage key. The Keycloak fixture grants the seven test users offline access. The grant files live on GoCD's temporary data volume. A fresh stack discards them. Existing imported realms must be recreated to pick up role changes. Use `make gocd/reset` only if you are ready to discard **all** local fixture state.
+
+Run `make gocd/check` to test login, pipeline access, fresh sign-in and PAT creation for Bob and Eve. It logs out, checks bearer identity, verifies pipeline access is allowed for Bob and denied for Eve, revokes the test tokens and checks rejection. Run `make gocd/job` for the agent and artifact test.

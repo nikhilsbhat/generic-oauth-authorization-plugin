@@ -1,7 +1,7 @@
 {
   "ClientId": "gocd",
   "TokenEndpointAuthMethod": "client_secret_basic",
-  "Scopes": "openid profile email groups",
+  "Scopes": "openid profile email groups offline_access",
   "UsernameClaim": "preferred_username",
   "DisplayNameClaim": "name",
   "EmailClaim": "email",
@@ -10,5 +10,6 @@
   "RequireVerifiedEmail": "true",
   "SigningAlgorithms": "RS256",
   "AllowInsecureHttp": "true",
-  "Prompt": "login"
+  "Prompt": "login",
+  "PatMode": "refresh"
 }

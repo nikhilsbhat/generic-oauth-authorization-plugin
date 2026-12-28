@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Render disposable GoCD startup files from checked-in settings; no GoCD writes."""
 import json
+import base64
+import secrets
 from pathlib import Path
 import shutil
 import subprocess
@@ -23,6 +25,8 @@ def main():
     callback = env["GOCD_REDIRECT_URI"]
     site = callback.removesuffix("/plugin/cd.go.authorization.oidc/authenticate")
     settings = json.loads((HERE / "auth-config.json").read_text())
+    if settings.get("PatMode") == "refresh":
+        settings.setdefault("PatEncryptionKey", base64.b64encode(secrets.token_bytes(32)).decode())
     settings.update(IssuerUrl=env["KC_HOSTNAME"] + "/realms/gocd-local", ClientSecret=env["GOCD_CLIENT_SECRET"])
     tree = ET.parse(HERE / "server-config.xml")
     tree.find("server/siteUrls/siteUrl").text = site

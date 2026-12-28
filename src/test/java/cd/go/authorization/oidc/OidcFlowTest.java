@@ -1,6 +1,7 @@
 package cd.go.authorization.oidc;
 
 import cd.go.authorization.oidc.executors.AuthenticationExecutor;
+import cd.go.authorization.oidc.executors.GrantFailure;
 import cd.go.authorization.oidc.models.OidcConfiguration;
 import cd.go.authorization.oidc.requests.Requests.*;
 import com.google.gson.*;
@@ -162,6 +163,22 @@ class OidcFlowTest {
     }
     private Map<String, Object> authenticate(Map<String, String> credentials) throws Exception {
         return executor.authenticate(new Authentication(credentials, configs, roles));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"DISCOVERY", "TOKEN", "JWKS", "USERINFO"})
+    void failedCallbackReportsOnlyEndpointAndStatus(String endpoint) throws Exception {
+        var start = login();
+        String path = switch (endpoint) {
+            case "DISCOVERY" -> "/tenant/.well-known/openid-configuration";
+            case "TOKEN" -> "/tenant/token";
+            case "JWKS" -> "/tenant/jwks";
+            default -> "/tenant/userinfo";
+        };
+        server.removeContext(path);
+        server.createContext(path, exchange -> respond(exchange, 401, "secret-provider-details"));
+        var error = assertThrows(OidcClient.EndpointFailure.class, () -> callback(start, parameters(start)));
+        assertEquals("endpoint=" + endpoint + " status=401", error.diagnostic());
     }
 
     @Test void defaultLoginLeavesProviderSsoBehaviorUnchanged() throws Exception {
@@ -497,5 +514,139 @@ class OidcFlowTest {
         exchange.getResponseHeaders().set("Content-Type", "application/json");
         exchange.sendResponseHeaders(status, data.length);
         try (var output = exchange.getResponseBody()) { output.write(data); }
+    }
+    @Test void validationRequiresExplicitModeAndSecrets() {
+        settings.put("PatMode", "refresh");
+        assertFalse(new OidcConfiguration(settings).validate().isEmpty());
+        settings.put("Scopes", "openid offline_access");
+        settings.put("PatEncryptionKey", "invalid");
+        assertFalse(new OidcConfiguration(settings).validate().isEmpty());
+        settings.put("PatMode", "api");
+        settings.put("PatLookupUrl", "http://remote.example.test/users");
+        settings.put("PatLookupToken", "secret");
+        assertFalse(new OidcConfiguration(settings).validate().isEmpty());
+        settings.put("PatLookupUrl", "https://remote.example.test/users");
+        assertTrue(new OidcConfiguration(settings).validate().isEmpty());
+    }
+
+    @Test void concurrentTokenChecksUseRotatedGrants(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        enableRefresh(dir);
+        credentials();
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(3);
+        try {
+            var calls = new ArrayList<java.util.concurrent.Future<Set<String>>>();
+            for (int i = 0; i < 3; i++) calls.add(pool.submit(() -> executor.tokenGroups(pat())));
+            for (var future : calls) assertTrue(future.get(10, java.util.concurrent.TimeUnit.SECONDS).contains("engineering"));
+            assertEquals(3, refreshCalls);
+        } finally { pool.shutdownNow(); }
+    }
+
+    private TokenRequest pat() { return new TokenRequest("alice", configs.get(0), roles); }
+
+    private void enableRefresh(java.nio.file.Path path) {
+        settings.put("PatMode", "refresh");
+        settings.put("PatEncryptionKey", Base64.getEncoder().encodeToString(new byte[32]));
+        settings.put("Scopes", "openid profile groups offline_access");
+        executor = new AuthenticationExecutor(client, clock, path);
+    }
+
+    @Test void encryptedGrantSurvivesReloadAndRotatesWithBrowser(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        enableRefresh(dir);
+        settings.put("TokenEndpointAuthMethod", "client_secret_post");
+        var session = credentials();
+        authenticate(session);
+        try (var paths = java.nio.file.Files.list(dir)) {
+            var file = paths.findFirst().orElseThrow();
+            String bytes = new String(java.nio.file.Files.readAllBytes(file), StandardCharsets.ISO_8859_1);
+            assertFalse(bytes.contains("refresh-1"));
+            assertFalse(bytes.contains("subject-123"));
+        }
+        assertEquals(Set.of("engineering", "platform"), executor.tokenGroups(pat()));
+        clock.advance(3601);
+        authenticate(session);
+        currentGroups.clear();
+        executor = new AuthenticationExecutor(client, clock, dir);
+        assertEquals(Set.of(), executor.tokenGroups(pat()));
+        assertEquals(3, refreshCalls);
+        assertThrows(Exception.class, () -> executor.tokenGroups(new TokenRequest("bob", configs.get(0), roles)));
+        settings.put("AllowedGroups", "engineering");
+        assertThrows(IllegalArgumentException.class, () -> executor.tokenGroups(pat()));
+    }
+
+    @Test void refusesTamperedGrant(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        enableRefresh(dir);
+        credentials();
+        try (var paths = java.nio.file.Files.list(dir)) {
+            var file = paths.findFirst().orElseThrow();
+            byte[] bytes = java.nio.file.Files.readAllBytes(file);
+            bytes[bytes.length - 1] ^= 1;
+            java.nio.file.Files.write(file, bytes);
+        }
+        assertThrows(javax.crypto.AEADBadTagException.class, () -> executor.tokenGroups(pat()));
+        assertEquals(0, refreshCalls);
+    }
+
+    @Test void missingStoredGrantSkipsTokenEndpoint(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        enableRefresh(dir);
+        var failure = assertThrows(GrantFailure.class, () -> executor.tokenGroups(pat()));
+        assertEquals(GrantFailure.Reason.GRANT_NOT_FOUND, failure.reason());
+        assertEquals(0, tokenCalls);
+    }
+
+    @Test void missingRefreshTokenSkipsRenewal(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        enableRefresh(dir);
+        omitRefreshToken = true;
+        authenticate(credentials());
+        var failure = assertThrows(GrantFailure.class, () -> executor.tokenGroups(pat()));
+        assertEquals(GrantFailure.Reason.LOGIN_MISSING_REFRESH_TOKEN, failure.reason());
+        assertEquals(0, refreshCalls);
+    }
+
+    @Test void changedSubjectCannotAuthorize(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        enableRefresh(dir);
+        credentials();
+        tokenModifier = b -> b.subject("changed");
+        assertThrows(IllegalArgumentException.class, () -> executor.tokenGroups(pat()));
+    }
+
+    @Test void idTokenGrantNeedsFreshSignedIdentity(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        enableRefresh(dir);
+        settings.put("GroupsSource", "id_token");
+        credentials();
+        assertEquals(Set.of("engineering","platform"), executor.tokenGroups(pat()));
+        omitRefreshIdToken = true;
+        assertThrows(Exception.class, () -> executor.tokenGroups(pat()));
+    }
+
+    @ParameterizedTest @ValueSource(strings = {"api","scim"})
+    void authenticatedLookupChecksUniqueActiveIdentityAndGroups(String mode) throws Exception {
+        settings.put("PatMode", mode);
+        settings.put("PatLookupUrl", issuer + "/users");
+        settings.put("PatLookupToken", "service-credential");
+        boolean scim = mode.equals("scim");
+        Map<String,Object> user = new LinkedHashMap<>(Map.of("active",true, "sub","subject-123",
+            "preferred_username","alice", "id","123", "userName","alice",
+            "groups", scim ? List.of(Map.of("display","engineering")) : List.of("engineering")));
+        Map<String,Object> page = new LinkedHashMap<>(Map.of("totalResults",1, "Resources", List.of(user)));
+        server.createContext("/tenant/users", exchange -> {
+            if (!"Bearer service-credential".equals(exchange.getRequestHeaders().getFirst("Authorization"))) {
+                respond(exchange,401,"{}"); return;
+            }
+            respond(exchange,200,JSON.toJson(scim ? page : user));
+        });
+        assertEquals(Set.of("engineering"),executor.tokenGroups(pat()));
+        user.put("active", false);
+        assertThrows(IllegalArgumentException.class, () -> executor.tokenGroups(pat()));
+        user.put("active", true);
+        user.put(scim ? "userName" : "preferred_username","mallory");
+        assertThrows(IllegalArgumentException.class, () -> executor.tokenGroups(pat()));
+        user.put(scim ? "userName" : "preferred_username","alice");
+        if (scim) {
+            page.put("totalResults",2);
+            assertThrows(IllegalArgumentException.class, () -> executor.tokenGroups(pat()));
+            page.put("totalResults",1);
+        }
+        settings.put("AllowedGroups","platform");
+        assertThrows(IllegalArgumentException.class, () -> executor.tokenGroups(pat()));
     }
 }

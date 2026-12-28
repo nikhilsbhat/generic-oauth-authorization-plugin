@@ -115,6 +115,13 @@
           }
         }
       ]
+    },
+    {
+      "name": "offline_access",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true"
+      }
     }
   ],
   "clients": [
@@ -164,6 +171,9 @@
       ],
       "groups": [
         "/engineering"
+      ],
+      "realmRoles": [
+        "offline_access"
       ]
     },
     {
@@ -183,6 +193,9 @@
       "groups": [
         "/engineering",
         "/platform"
+      ],
+      "realmRoles": [
+        "offline_access"
       ]
     },
     {
@@ -202,6 +215,9 @@
       "groups": [
         "/platform",
         "/security"
+      ],
+      "realmRoles": [
+        "offline_access"
       ]
     },
     {
@@ -222,6 +238,9 @@
         "/engineering",
         "/platform",
         "/security"
+      ],
+      "realmRoles": [
+        "offline_access"
       ]
     },
     {
@@ -241,6 +260,9 @@
       "groups": [
         "/engineering",
         "/configrepo-admins"
+      ],
+      "realmRoles": [
+        "offline_access"
       ]
     },
     {
@@ -259,6 +281,9 @@
       ],
       "groups": [
         "/platform"
+      ],
+      "realmRoles": [
+        "offline_access"
       ]
     },
     {
@@ -275,7 +300,18 @@
           "temporary": false
         }
       ],
-      "groups": []
+      "groups": [],
+      "realmRoles": [
+        "offline_access"
+      ]
     }
-  ]
+  ],
+  "roles": {
+    "realm": [
+      {
+        "name": "offline_access",
+        "description": "Allow offline refresh in the local PAT fixture"
+      }
+    ]
+  }
 }

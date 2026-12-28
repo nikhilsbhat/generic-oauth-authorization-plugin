@@ -6,6 +6,7 @@ import cd.go.authorization.oidc.models.*;
 import cd.go.authorization.oidc.requests.Requests.*;
 import com.google.gson.*;
 import java.time.Clock;
+import java.nio.file.Path;
 import java.util.*;
 
 /** Owns login state and refresh-token rotation, isolated from GoCD's request transport. */
@@ -43,7 +44,15 @@ public final class AuthenticationExecutor {
     private final Clock clock;
     private final SessionStore<Pending> pending;
     private final SessionStore<Session> sessions;
+    private final PersonalTokens personal;
     public AuthenticationExecutor(OidcClient client, Clock clock) {
+        this(client, clock, Path.of(System.getProperty("gocd.oidc.grants",
+            Path.of(System.getProperty("user.home"), ".gocd-oidc-grants").toString())));
+    }
+    public void verifyStorage() throws Exception { personal.verifyStorage(); }
+    public Set<String> tokenGroups(TokenRequest request) throws Exception { return personal.groups(request); }
+    public AuthenticationExecutor(OidcClient client, Clock clock, Path grants) {
+        personal = new PersonalTokens(client, grants, clock);
         this.client = client; this.clock = clock;
         pending = new SessionStore<>(clock, 1000, 64 * 1024, 4 * 1024 * 1024);
         sessions = new SessionStore<>(clock, 10000, 256 * 1024, 32 * 1024 * 1024);
@@ -105,6 +114,10 @@ public final class AuthenticationExecutor {
             Identity.required(tokens, "access_token"), Identity.required(claims, "sub"));
         Identity identity = Identity.from(profile, profile, config);
         Session session = new Session(login, tokens, identity, expiresAt, claims.get("exp").getAsLong(), idTokenGroups);
+        if (config.get("PatMode").equals("refresh")) {
+            personal.register(auth, identity, session.nonce, session.refreshToken);
+            session.refreshToken = "";
+        }
         String handle = sessions.put(session, clock.instant().plusSeconds(config.sessionMaxSeconds()).getEpochSecond(),
             session.weight(session.accessToken, session.refreshToken, session.initialIdentity));
         return Map.of("session_handle", handle, "auth_config_id", auth.id());
@@ -129,7 +142,7 @@ public final class AuthenticationExecutor {
                 boolean freshGroupsRequired = idTokenGroups && (identity == null || session.initialIdExpiresAt <= clock.instant().getEpochSecond());
                 if (session.accessExpiresAt <= clock.instant().plusSeconds(30).getEpochSecond() || freshGroupsRequired)
                     identity = refresh(handle, config, metadata, session, idTokenGroups);
-                if (!idTokenGroups) {
+                if (!idTokenGroups && identity == null) {
                     JsonObject profile = client.userinfo(config, metadata, session.accessToken, session.subject);
                     identity = Identity.from(profile, profile, config);
                 }
@@ -153,6 +166,15 @@ public final class AuthenticationExecutor {
 
     private Identity refresh(String handle, OidcConfiguration config, OidcClient.Metadata metadata,
                              Session session, boolean requireIdToken) throws Exception {
+        if (config.get("PatMode").equals("refresh")) {
+            var renewed = personal.renew(session.configId, config, session.username, session.subject, metadata);
+            session.accessToken = renewed.access();
+            session.accessExpiresAt = renewed.expires();
+            session.initialIdExpiresAt = renewed.idExpires();
+            session.initialIdentity = null;
+            sessions.resize(handle, session.weight(session.accessToken, "", null));
+            return renewed.identity();
+        }
         if (session.refreshToken.isBlank()) throw new IllegalArgumentException("Fresh tokens required; sign in again");
         JsonObject tokens = client.token(config, metadata, Map.of("grant_type", "refresh_token", "refresh_token", session.refreshToken));
         String accessToken = Identity.required(tokens, "access_token");

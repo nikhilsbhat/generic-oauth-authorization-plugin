@@ -6,7 +6,7 @@ This guide installs the plugin on an existing GoCD server. The plugin requires G
 
 Download the plugin JAR from the assets of the version you want on the [GitHub Releases page](https://github.com/nikhilsbhat/generic-oauth-authorization-plugin/releases).
 
-The v0.0.1 JAR requires GoCD 26.1.0. For GoCD 25.x, use a release that targets 25.1.0 or build from this source tree.
+GoCD 25.1.0 support starts with plugin v0.0.2. Personal access token support starts with v0.0.3.
 
 To build an unreleased version from source, open the repository root and use the bundled Gradle wrapper with a supported JDK (17 or newer).
 
@@ -41,3 +41,11 @@ Record the issuer URL, client ID, and, for a confidential client, its secret and
 ## 5. Verify a real login
 
 Open GoCD in a private browser window, click the plugin icon, and sign in with a provider account in the mapped group. Confirm the expected GoCD username and access to the test pipeline. Repeat in a fresh session with an account that has no grants for that pipeline and confirm it cannot view it. If you're replacing LDAP, verify existing automation and role assignments before switching them over. [LDAP migration guide](README.md#migrate-from-ldap)
+
+## Optional personal access tokens
+
+Follow the [PAT setup](README.md#personal-access-tokens) to enable OIDC refresh, SCIM or a user lookup API. The default is disabled. Keep a recovery administrator and test allowed and denied API operations before migrating automation.
+
+If upgrading from a refresh-mode preview, preserve the authorization configuration ID, encryption key and grant storage volume. Sign in again and verify a token before rotating automation credentials.
+
+If upgrading from the LDAP preview, remove the old PAT directory settings before upgrading. Keep any independent LDAP authentication used by existing automation until you have rotated those credentials. Install only one plugin JAR. Sign in again through OIDC after saving the new configuration.

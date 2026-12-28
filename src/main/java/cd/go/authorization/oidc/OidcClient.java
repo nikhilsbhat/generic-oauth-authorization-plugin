@@ -3,6 +3,7 @@ package cd.go.authorization.oidc;
 import cd.go.authorization.oidc.models.Identity;
 import cd.go.authorization.oidc.models.OidcConfiguration;
 import com.google.gson.*;
+import com.thoughtworks.go.plugin.api.logging.Logger;
 import com.nimbusds.jose.*;
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.source.ImmutableJWKSet;
@@ -23,6 +24,7 @@ import java.util.concurrent.Flow;
 
 /** OIDC wire protocol. Every endpoint is administrator-configured or discovered from the trusted issuer. */
 public final class OidcClient {
+    private static final Logger LOG = Logger.getLoggerFor(OidcClient.class);
     private static final int MAX_RESPONSE_BYTES = 1024 * 1024;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10))
         .followRedirects(HttpClient.Redirect.NEVER).build();
@@ -36,7 +38,7 @@ public final class OidcClient {
         config.requireValid();
         String issuer = config.get("IssuerUrl");
         String base = issuer.endsWith("/") ? issuer.substring(0, issuer.length() - 1) : issuer;
-        JsonObject data = get(config.endpoint(base + "/.well-known/openid-configuration"), null);
+        JsonObject data = get(Endpoint.DISCOVERY, config.endpoint(base + "/.well-known/openid-configuration"), null);
         if (!issuer.equals(Identity.required(data, "issuer"))) throw new IllegalArgumentException("Discovery issuer does not match IssuerUrl");
         String authorization = endpoint(data, "authorization_endpoint", config);
         String token = endpoint(data, "token_endpoint", config);
@@ -87,16 +89,52 @@ public final class OidcClient {
             .header("Content-Type", "application/x-www-form-urlencoded")
             .POST(HttpRequest.BodyPublishers.ofString(form(form)));
         if (authorization != null) request.header("Authorization", authorization);
-        JsonObject result = send(request.build());
+        JsonObject result = send(Endpoint.TOKEN, request.build());
+        if ("refresh".equals(config.get("PatMode")) && "authorization_code".equals(parameters.get("grant_type"))) {
+            String summary = exchangeSummary(result, config.list("Scopes").contains("offline_access"));
+            if (present(result, "refresh_token")) LOG.info(summary);
+            else LOG.warn(summary);
+        }
         if (!"Bearer".equalsIgnoreCase(Identity.required(result, "token_type")))
             throw new IllegalArgumentException("Only Bearer access tokens are supported");
         Identity.required(result, "access_token");
         return result;
     }
 
+    // Only derived flags and a bounded lifetime. Never log token values, arbitrary scopes or provider errors.
+    static String exchangeSummary(JsonObject tokens, boolean requested) {
+        String granted = "unknown";
+        if (present(tokens, "scope")) {
+            String scope = tokens.get("scope").getAsString();
+            if (scope.chars().allMatch(c -> c >= 32 && c <= 126 && c != '"' && c != 92))
+                granted = Boolean.toString(Arrays.asList(scope.split(" +")).contains("offline_access"));
+        }
+        String lifetime = "unknown";
+        JsonElement expires = tokens.get("expires_in");
+        if (expires != null && expires.isJsonPrimitive() && expires.getAsJsonPrimitive().isNumber()) {
+            try {
+                long seconds = expires.getAsBigDecimal().longValueExact();
+                if (seconds > 0 && seconds <= 365L * 86400) lifetime = Long.toString(seconds);
+            } catch (ArithmeticException | NumberFormatException ignored) {
+                // Diagnostics must not affect the token validation result.
+            }
+        }
+        return "OIDC authorization-code response access_token_present=" + present(tokens, "access_token")
+            + " id_token_present=" + present(tokens, "id_token")
+            + " refresh_token_present=" + present(tokens, "refresh_token")
+            + " offline_access_requested=" + requested + " offline_access_granted=" + granted
+            + " expires_in=" + lifetime;
+    }
+
+    private static boolean present(JsonObject tokens, String name) {
+        JsonElement value = tokens.get(name);
+        return value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()
+            && !value.getAsString().isBlank();
+    }
+
     public JsonObject userinfo(OidcConfiguration config, Metadata metadata, String accessToken, String subject) throws Exception {
         if (metadata.userinfoEndpoint() == null) throw new IllegalArgumentException("Issuer has no UserInfo endpoint");
-        JsonObject claims = get(config.endpoint(metadata.userinfoEndpoint()), "Bearer " + accessToken);
+        JsonObject claims = get(Endpoint.USERINFO, config.endpoint(metadata.userinfoEndpoint()), "Bearer " + accessToken);
         if (!subject.equals(Identity.required(claims, "sub"))) throw new IllegalArgumentException("UserInfo subject mismatch");
         return claims;
     }
@@ -109,7 +147,7 @@ public final class OidcClient {
             throw new IllegalArgumentException("ID token signing algorithm is not allowed");
         if (jwt.getHeader().getType() != null && !JOSEObjectType.JWT.equals(jwt.getHeader().getType()))
             throw new IllegalArgumentException("Unexpected ID token type");
-        JWKSet jwks = JWKSet.parse(get(config.endpoint(metadata.jwksUri()), null).toString()).toPublicJWKSet();
+        JWKSet jwks = JWKSet.parse(get(Endpoint.JWKS, config.endpoint(metadata.jwksUri()), null).toString()).toPublicJWKSet();
         DefaultJWTProcessor<com.nimbusds.jose.proc.SecurityContext> processor = new DefaultJWTProcessor<>();
         processor.setJWSKeySelector(new JWSVerificationKeySelector<>(jwt.getHeader().getAlgorithm(), new ImmutableJWKSet<>(jwks)));
         processor.setJWTClaimsSetVerifier((claims, context) -> { /* Mandatory checks below use the injectable clock. */ });
@@ -153,20 +191,43 @@ public final class OidcClient {
         return clock.instant().plusSeconds(seconds).getEpochSecond();
     }
 
-    private JsonObject get(URI uri, String authorization) throws Exception {
+    private JsonObject get(Endpoint endpoint, URI uri, String authorization) throws Exception {
         HttpRequest.Builder request = request(uri).GET();
         if (authorization != null) request.header("Authorization", authorization);
-        return send(request.build());
+        return send(endpoint, request.build());
     }
     private HttpRequest.Builder request(URI uri) {
         return HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(15)).header("Accept", "application/json");
     }
-    private JsonObject send(HttpRequest request) throws Exception {
+    public JsonObject lookup(OidcConfiguration config, String query, boolean scim) throws Exception {
+        URI uri = config.endpoint(config.get("PatLookupUrl") + "?" + query);
+        return send(scim ? Endpoint.SCIM : Endpoint.USER_API, request(uri).setHeader("Accept", scim ? "application/scim+json, application/json" : "application/json")
+            .header("Authorization", "Bearer " + config.get("PatLookupToken")).GET().build());
+    }
+    private enum Endpoint { DISCOVERY, TOKEN, JWKS, USERINFO, SCIM, USER_API }
+
+    static final class EndpointFailure extends IllegalArgumentException {
+        private static final long serialVersionUID = 1L;
+        private final Endpoint endpoint;
+        private final int status;
+
+        private EndpointFailure(Endpoint endpoint, int status) {
+            super("OIDC endpoint returned HTTP " + status);
+            this.endpoint = endpoint;
+            this.status = status;
+        }
+
+        String diagnostic() {
+            return "endpoint=" + endpoint + " status=" + status;
+        }
+    }
+
+    private JsonObject send(Endpoint endpoint, HttpRequest request) throws Exception {
         HttpResponse<byte[]> response = http.send(request, ignored -> new LimitedBodySubscriber());
         // Never include response bodies, authorization codes, or tokens in diagnostics.
-        if (response.statusCode() != 200) throw new IllegalArgumentException("OIDC endpoint returned HTTP " + response.statusCode());
+        if (response.statusCode() != 200) throw new EndpointFailure(endpoint, response.statusCode());
         String contentType = response.headers().firstValue("Content-Type").orElse("").split(";", 2)[0].trim();
-        if (!"application/json".equalsIgnoreCase(contentType)) throw new IllegalArgumentException("OIDC endpoint must return application/json");
+        if (!"application/json".equalsIgnoreCase(contentType) && !(endpoint == Endpoint.SCIM && "application/scim+json".equalsIgnoreCase(contentType))) throw new IllegalArgumentException("OIDC endpoint must return application/json");
         JsonElement result = JsonParser.parseString(new String(response.body(), StandardCharsets.UTF_8));
         if (!result.isJsonObject()) throw new IllegalArgumentException("OIDC endpoint must return a JSON object");
         return result.getAsJsonObject();

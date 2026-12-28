@@ -1,6 +1,6 @@
 # GoCD Generic OIDC Authorization Plugin
 
-[![shields](https://img.shields.io/badge/license-MIT-blue)](https://github.com/nikhilsbhat/generic-oauth-authorization-plugin/blob/master/LICENSE)
+[![shields](https://img.shields.io/badge/license-Apache--2.0-blue)](https://github.com/nikhilsbhat/generic-oauth-authorization-plugin/blob/main/LICENSE)
 [![shields](https://godoc.org/github.com/nikhilsbhat/generic-oauth-authorization-plugin?status.svg)](https://godoc.org/github.com/nikhilsbhat/generic-oauth-authorization-plugin)
 [![shields](https://img.shields.io/github/v/tag/nikhilsbhat/generic-oauth-authorization-plugin.svg)](https://github.com/nikhilsbhat/generic-oauth-authorization-plugin/tags)
 [![shields](https://img.shields.io/github/downloads/nikhilsbhat/generic-oauth-authorization-plugin/total.svg)](https://github.com/nikhilsbhat/generic-oauth-authorization-plugin/releases)
@@ -9,7 +9,7 @@ A native GoCD authorization plugin for standards-compliant OpenID Connect provid
 
 The plugin uses OIDC discovery and configurable claim mappings. To connect another issuer, register a client with that provider and configure its issuer URL, client credentials, scopes, and claims in GoCD. The provider must support Authorization Code flow with PKCE S256 and issue signed ID tokens using a configured signing algorithm.
 
-**Tested providers:** Keycloak 26.8.2 is the only provider tested end to end so far. Integration checks passed on GoCD 25.1.0 (archived server binary in the 25.2.0 Docker runtime) and stock GoCD 26.1.0. They cover seven OIDC accounts, pipeline access decisions, and fresh sign-in after GoCD logout. Other issuers meeting the requirements below are expected to work and still need provider-specific verification.
+**Provider testing** — Automated integration checks use Keycloak 26.8.2 with GoCD 25.1.0 (archived server in the 25.2.0 Docker runtime) and stock GoCD 26.1.0. They cover OIDC login, pipeline permissions, fresh sign-in after logout and personal access tokens. A deployment using Ory Hydra also reported success after configuring the client and scopes. SCIM and custom API lookups have fixture coverage.
 
 ## Installation
 
@@ -26,6 +26,7 @@ Build the plugin JAR, copy it to the GoCD server’s `plugins/external/` directo
 - Optional login restrictions by group and verified email domain.
 - Confidential clients using `client_secret_basic` or `client_secret_post`, and public clients using `none`.
 - Refresh-token rotation, bounded session lifetime, HTTPS enforcement, and fail-closed reauthentication.
+- Optional [personal access tokens](#personal-access-tokens) using encrypted OIDC refresh grants, SCIM or an account API.
 - Native GoCD configuration and role forms, validation, connection verification, and plugin icon.
 
 OIDC standardizes identity, not an arbitrary provider's directory or group API. Configure your provider to expose groups in UserInfo or ID tokens. This project does not claim support for every provider-specific API or oauth2-proxy feature. Reverse proxying, Redis sessions, header forwarding, routing, and TLS termination are outside this native plugin's scope.
@@ -134,6 +135,8 @@ Example configuration fragment (use GoCD's UI to enter/encrypt the client secret
 </authConfigs>
 ```
 
+See [personal access tokens](#personal-access-tokens) for the optional PAT settings.
+
 ## Map groups to GoCD roles
 
 Use **Admin → Roles** to create or update a plugin role associated with your OIDC authentication configuration. `Groups` contains one exact, case-sensitive group name per line; commas and spaces inside names are preserved. `Match` is `any` (default) or `all`. An empty mapping cannot grant a role.
@@ -172,7 +175,45 @@ GoCD schedules reauthentication; the plugin cannot make a group change take effe
 - Restarting GoCD, reloading the plugin, or reaching the absolute session lifetime requires login again. Sessions are not persisted/shared between server instances. Logout is managed by GoCD; provider single logout, token revocation on logout, and back-channel logout are not implemented.
 - Discovery and JWKS are fetched during authentication; key changes are picked up without a stale key cache. Provider outages deny authentication. This is deliberately simple and may require caching work for large deployments.
 
-**GoCD personal access tokens and directory search:** generic OIDC does not define username-only validity checks or user search. This version advertises neither search nor username-only role lookup and rejects `is-valid-user`. Do not migrate API automation from LDAP expecting its personal access tokens to keep working through this plugin. A future directory/introspection integration would need a separate design.
+## Personal access tokens
+
+GoCD owns personal access token (PAT) creation, expiration and revocation. The [authorization extension](https://plugin-api.gocd.org/current/authorization/#is-valid-user) asks the plugin to validate a username and resolve roles without a browser session. Choose one method in **Admin → Authorization Configurations**. No LDAP service or plugin is required.
+
+| PatMode              | Configuration                                                            | Validation                                                                          |
+|----------------------|--------------------------------------------------------------------------|-------------------------------------------------------------------------------------|
+| `disabled` (default) | Leave the new fields empty                                               | Deny token authentication                                                           |
+| `refresh`            | Include `offline_access` in Scopes and set `PatEncryptionKey`            | Refresh the user's grant with the configured OIDC client and resolve current claims |
+| `scim`               | Set `PatLookupUrl` to a SCIM 2.0 Users endpoint and set `PatLookupToken` | Query the active user and group display names                                       |
+| `api`                | Set `PatLookupUrl` to a user lookup endpoint and set `PatLookupToken`    | Query an active profile with OIDC-style claims                                      |
+
+### OIDC refresh setup
+
+1. Enable authorization code and refresh grants on the provider. Allow offline access, including any required user consent or preapproval. For Keycloak grant the realm role `offline_access` and allow the client scope. For Hydra check your consent application grants the requested scope and the client supports refresh. Keep the token endpoint auth method registered for your client, including `client_secret_post` where applicable.
+2. Set **Personal access tokens** to `refresh`. Use scopes such as `openid email profile groups offline_access`. Generate a dedicated random storage key with `openssl rand -base64 32` and enter it in **Refresh storage key**. Keep it secret and stable across upgrades. Leave both lookup fields empty.
+3. Configure a protected, writable, persistent directory for the GoCD service user. The default is `.gocd-oidc-grants` under the JVM user's home. For Docker, use a persistent volume and set the GoCD JVM option `-Dgocd.oidc.grants=/godata/oidc-grants`. Restrict directory access to the GoCD service account. Use one running server per store. The filesystem must support atomic replacement.
+4. Use **Verify Connection**, save, then sign out and sign in via OIDC. Verification checks discovery and storage writability. Only a real login tests offline grant issuance. Open **Access Tokens** at `/go/access_tokens`. If no refresh token was issued, token authentication will remain unavailable.
+5. Generate a token, log out, then test `GET /go/api/current_user` with a bearer token and API v1 Accept header. Check allowed and denied pipeline access. Revoke the test token. Existing tokens tied to another authentication configuration should be rotated before retiring that configuration.
+
+Enabling refresh mode stores an AES-256-GCM encrypted grant at every successful OIDC callback, even before a PAT is created. Each user has one current grant per issuer, client, username mapping, storage key and GoCD auth configuration ID. The latest login replaces the grant for that subject. Browser and PAT refreshes share rotation locks. Browser sessions remain in memory. A provider outage or missing, revoked or expired grant prevents fresh PAT validation. A new login can restore access for **all unrevoked GoCD tokens** of the same user. ID-token group mode requires a new signed ID token on refresh.
+
+Keep the store and key protected separately and monitor disk usage. Grant files persist until removed. To rotate keys, revoke existing GoCD tokens and provider grants, retire old files, configure a fresh key and require login again. An unreadable or tampered file can prevent login for the affected identity. Investigate before removing it. Preserve an independent recovery administrator.
+
+### Hydra client settings
+
+Check the registration for the specific GoCD client. Its `grant_types` must include `authorization_code` and `refresh_token`. Match `TokenEndpointAuthMethod` to the client registration, for example `client_secret_post`. Allow the exact GoCD callback URI. Include `offline_access` in the client scopes, the GoCD request and the consent application's approved scopes. If your login application also requires `offline`, add it in both places. One working configuration used `openid profile email groups offline_access offline`.
+
+### Diagnose missing refresh tokens
+
+In refresh mode, look for `OIDC authorization-code response` in the GoCD plugin logs after a fresh sign-in. The log includes token presence flags, the requested and reported offline scope, and the bounded token lifetime. It omits credential and token values. `offline_access_granted=unknown` means the token response omitted a usable scope field. Even if it reports `true`, verify `refresh_token_present=true`. If the refresh token is missing, have the identity team check the registered client's grant types, the consent decision and the authorization-code exchange for that client.
+
+### SCIM and custom API setup
+
+Use an administrator-controlled HTTPS URL without a query and a dedicated read-only service bearer token. The lookup service must be authoritative for the same identities and application access as the issuer. Neither mode stores user refresh grants. Verify Connection checks OIDC discovery. Test lookup by opening the token page as an eligible user.
+
+- SCIM sends a filtered GET for `userName eq "alice"` with count 2. It requires exactly one resource with matching case, `active: true`, an ID and group names in `groups[].display`. The primary email requires an explicit boolean `verified` extension if verification is enabled. Standard SCIM primary status alone does not prove verification. Domain restrictions require a verified primary email.
+- API mode appends `?username=alice` and expects one JSON object with `active: true`, `sub`, and the configured username, group and email claims. The username must match exactly. This endpoint is a separate management API, distinct from OIDC UserInfo.
+
+All modes apply the same allowed-group and domain policies and GoCD role mappings. Use stable, non-reassigned usernames. Revoke GoCD tokens before changing identity sources or reassigning accounts. Lookup services must enforce account eligibility. GoCD caches account and role checks, so provider changes may take time to appear. Use GoCD revocation for immediate intervention. Agent registration is independent of PAT authentication.
 
 ## Development
 

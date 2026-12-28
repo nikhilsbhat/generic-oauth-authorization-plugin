@@ -106,4 +106,28 @@
 <p>false in production; HTTPS certificate validation is always enabled</p>
 <span class="form_error form-error" ng-show="GOINPUTNAME[AllowInsecureHttp].$error.server">{{GOINPUTNAME[AllowInsecureHttp].$error.server}}</span>
 </div>
+<div class="form_item_block">
+<label>Personal access tokens</label>
+<input type="text" ng-model="PatMode" ng-class="{'is-invalid-input': GOINPUTNAME[PatMode].$error.server}"/>
+<p>disabled, refresh, scim or api. Refresh mode saves an encrypted grant for each login.</p>
+<span class="form_error form-error" ng-show="GOINPUTNAME[PatMode].$error.server">{{GOINPUTNAME[PatMode].$error.server}}</span>
+</div>
+<div class="form_item_block">
+<label>Refresh storage key</label>
+<input type="password" ng-model="PatEncryptionKey" ng-class="{'is-invalid-input': GOINPUTNAME[PatEncryptionKey].$error.server}"/>
+<p>Refresh only. Use a random 32-byte key encoded as Base64. Add offline_access to Scopes.</p>
+<span class="form_error form-error" ng-show="GOINPUTNAME[PatEncryptionKey].$error.server">{{GOINPUTNAME[PatEncryptionKey].$error.server}}</span>
+</div>
+<div class="form_item_block">
+<label>Account lookup URL</label>
+<input type="text" ng-model="PatLookupUrl" ng-class="{'is-invalid-input': GOINPUTNAME[PatLookupUrl].$error.server}"/>
+<p>SCIM Users endpoint or an API accepting a username query parameter.</p>
+<span class="form_error form-error" ng-show="GOINPUTNAME[PatLookupUrl].$error.server">{{GOINPUTNAME[PatLookupUrl].$error.server}}</span>
+</div>
+<div class="form_item_block">
+<label>Account lookup bearer token</label>
+<input type="password" ng-model="PatLookupToken" ng-class="{'is-invalid-input': GOINPUTNAME[PatLookupToken].$error.server}"/>
+<p>SCIM or API only. Use a read-only service token.</p>
+<span class="form_error form-error" ng-show="GOINPUTNAME[PatLookupToken].$error.server">{{GOINPUTNAME[PatLookupToken].$error.server}}</span>
+</div>
 </div>

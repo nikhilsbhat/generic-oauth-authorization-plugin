@@ -25,7 +25,7 @@ class OidcPluginTest {
         assertEquals("web", capabilities.get("supported_auth_type").getAsString());
         assertTrue(capabilities.get("can_authorize").getAsBoolean());
         assertFalse(capabilities.get("can_search").getAsBoolean());
-        assertFalse(capabilities.get("can_get_user_roles").getAsBoolean());
+        assertTrue(capabilities.get("can_get_user_roles").getAsBoolean());
     }
     @Test void configMetadataMarksSecretsSecureAndBothViewsExposeAllFields() throws Exception {
         var metadata = JsonParser.parseString(request("auth-config.get-metadata", "").responseBody()).getAsJsonArray();
@@ -33,7 +33,7 @@ class OidcPluginTest {
         for (JsonElement entry : metadata) {
             String key = entry.getAsJsonObject().get("key").getAsString();
             assertTrue(template.contains("ng-model=\"" + key + "\""), key);
-            if (key.equals("ClientSecret")) assertTrue(entry.getAsJsonObject().getAsJsonObject("metadata").get("secure").getAsBoolean());
+            if (key.equals("ClientSecret") || key.equals("PatEncryptionKey") || key.equals("PatLookupToken")) assertTrue(entry.getAsJsonObject().getAsJsonObject("metadata").get("secure").getAsBoolean());
         }
         assertTrue(request("role-config.get-view", "").responseBody().contains("Groups"));
         assertEquals(2, JsonParser.parseString(request("role-config.get-metadata", "").responseBody()).getAsJsonArray().size());
@@ -45,7 +45,7 @@ class OidcPluginTest {
         assertEquals("validation-failed", JsonParser.parseString(request("auth-config.verify-connection", "{}").responseBody())
             .getAsJsonObject().get("status").getAsString());
     }
-    @Test void unsupportedPersonalAccessTokenValidationFailsClosed() throws Exception {
+    @Test void unconfiguredPersonalAccessTokenValidationFailsClosed() throws Exception {
         assertEquals(403, request("is-valid-user", "{\"username\":\"alice\"}").responseCode());
     }
     @Test void unknownRequestsAreExplicitlyRejected() {

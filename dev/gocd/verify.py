@@ -37,6 +37,46 @@ def request_json(base, path, *, opener=None, authorization=None, version=1):
         return json.load(response)
 
 
+def token_request(base, path, body, *, opener=None, admin=None):
+    headers = {"Accept": "application/vnd.go.cd.v1+json", "Content-Type": "application/json", "X-GoCD-Confirm": "true"}
+    if admin:
+        headers["Authorization"] = admin
+    req = urllib.request.Request(base + "/api/" + path, data=json.dumps(body).encode(), headers=headers)
+    with (opener or urllib.request.build_opener()).open(req, timeout=30) as response:
+        return json.load(response)
+
+
+def check_pat(base, opener, admin, username, can_view):
+    import html
+    import uuid
+    with opener.open(base + "/access_tokens", timeout=30) as response:
+        page = html.unescape(response.read().decode())
+        oidc.check('"supportsAccessToken":true' in page, "GoCD disabled token creation for " + username)
+    token = token_request(base, "current_user/access_tokens", {"description": "fixture-" + uuid.uuid4().hex}, opener=opener)
+    bearer = "Bearer " + token["token"]
+    try:
+        with opener.open(base + "/auth/logout", timeout=20):
+            pass
+        current = request_json(base, "/api/current_user", authorization=bearer)
+        oidc.check(current["login_name"] == username, "PAT identity mismatch")
+        try:
+            request_json(base, "/api/pipelines/oidc-smoke/history", authorization=bearer)
+        except urllib.error.HTTPError as error:
+            oidc.check(not can_view and error.code == 403, "Unexpected PAT permission denial")
+        else:
+            oidc.check(can_view, "Unexpected PAT permission grant")
+    finally:
+        token_request(base, "admin/access_tokens/" + str(token["id"]) + "/revoke",
+                      {"revoke_cause": "Fixture complete"}, admin=admin)
+    try:
+        request_json(base, "/api/current_user", authorization=bearer)
+    except urllib.error.HTTPError as error:
+        oidc.check(error.code in {401, 403}, "Unexpected response after revocation")
+    else:
+        raise RuntimeError("Revoked PAT still accepted")
+    print(f"PASS {username}: PAT after logout, pipeline permissions and revocation")
+
+
 def main():
     env = compose_config()["services"]["keycloak"]["environment"]
     base = env["GOCD_REDIRECT_URI"].removesuffix("/plugin/cd.go.authorization.oidc/authenticate")
@@ -49,6 +89,7 @@ def main():
     print("PASS local administrator API login and active OIDC plugin")
     auth_config = request_json(base, "/api/admin/security/auth_configs/local-oidc", authorization=auth, version=2)
     prompt = next((p.get("value", "") for p in auth_config["properties"] if p["key"] == "Prompt"), "")
+    mode = next((p.get("value") for p in auth_config["properties"] if p["key"] == "PatMode"), "disabled")
     fresh_login = prompt == "login"
 
     realm = json.loads((ROOT / "dev/oidc/gocd-local-realm.json").read_text())
@@ -77,6 +118,8 @@ def main():
         else:
             oidc.check(can_view, "GoCD granted pipeline access without a viewer role")
         print(f"PASS {username}: real GoCD OIDC session; pipeline view {'allowed' if can_view else 'denied'}")
+        if mode == "refresh" and username in {"bob", "eve"}:
+            check_pat(base, opener, auth, username, can_view)
         if username == "alice" and prompt in {"", "login"}:
             oidc.check(any(c.name == "KEYCLOAK_IDENTITY" for c in cookies), "Missing provider SSO cookie for logout regression")
             with opener.open(base + "/auth/logout", timeout=20):

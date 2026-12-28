@@ -25,7 +25,11 @@ public final class OidcConfiguration {
         new Field("RequireVerifiedEmail", "true", false, false),
         new Field("SigningAlgorithms", "RS256", false, false),
         new Field("SessionMaxSeconds", "43200", false, false),
-        new Field("AllowInsecureHttp", "false", false, false)
+        new Field("AllowInsecureHttp", "false", false, false),
+        new Field("PatMode", "disabled", false, false),
+        new Field("PatEncryptionKey", "", false, true),
+        new Field("PatLookupUrl", "", false, false),
+        new Field("PatLookupToken", "", false, true)
     );
     public static final Set<String> SIGNING_ALGORITHMS = Set.of(
         "RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512");
@@ -92,6 +96,26 @@ public final class OidcConfiguration {
         try {
             if (sessionMaxSeconds() < 60 || sessionMaxSeconds() > 86400) throw new NumberFormatException();
         } catch (NumberFormatException e) { error(errors, "SessionMaxSeconds", "Use an integer between 60 and 86400"); }
+        switch (get("PatMode")) {
+            case "disabled" -> { }
+            case "refresh" -> {
+                if (!list("Scopes").contains("offline_access"))
+                    error(errors, "Scopes", "Add offline_access for refresh-based personal tokens");
+                try {
+                    if (Base64.getDecoder().decode(get("PatEncryptionKey")).length != 32)
+                        throw new IllegalArgumentException();
+                } catch (IllegalArgumentException e) {
+                    error(errors, "PatEncryptionKey", "Use a Base64-encoded random 32-byte key");
+                }
+            }
+            case "scim", "api" -> {
+                try {
+                    if (endpoint(get("PatLookupUrl")).getQuery() != null) throw new IllegalArgumentException();
+                } catch (IllegalArgumentException e) { error(errors, "PatLookupUrl", "Use an HTTPS endpoint without query parameters"); }
+                if (get("PatLookupToken").isBlank()) error(errors, "PatLookupToken", "Read-only bearer token required");
+            }
+            default -> error(errors, "PatMode", "Use disabled, refresh, scim or api");
+        }
         return errors;
     }
     private static void error(List<Map<String, String>> errors, String key, String message) {

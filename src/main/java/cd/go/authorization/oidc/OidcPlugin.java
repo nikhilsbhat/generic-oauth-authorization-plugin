@@ -36,7 +36,7 @@ public final class OidcPlugin implements GoPlugin {
         try {
             return switch (name) {
                 case PREFIX + "get-capabilities" -> success(Map.of("supported_auth_type", "web", "can_authorize", true,
-                    "can_search", false, "can_get_user_roles", false));
+                    "can_search", false, "can_get_user_roles", true));
                 case PREFIX + "get-icon" -> success(Map.of("content_type", "image/svg+xml", "data", Base64.getEncoder()
                     .encodeToString(ConfigurationExecutor.resource("icon.svg").getBytes(java.nio.charset.StandardCharsets.UTF_8))));
                 case PREFIX + "auth-config.get-metadata" -> success(ConfigurationExecutor.authMetadata());
@@ -49,15 +49,32 @@ public final class OidcPlugin implements GoPlugin {
                 case PREFIX + "authorization-server-url" -> success(authentication.authorizationUrl(parse(request, Login.class)));
                 case PREFIX + "fetch-access-token" -> success(authentication.fetchAccessToken(parse(request, Callback.class), request.requestParameters()));
                 case PREFIX + "authenticate-user" -> success(authentication.authenticate(parse(request, Authentication.class)));
-                // OIDC has no standard username-only directory lookup. Never treat a known username as proof of validity.
-                case PREFIX + "is-valid-user" -> response(403, Map.of("message", "Username-only validation is unsupported; use an interactive OIDC session"));
+                case PREFIX + "is-valid-user", PREFIX + "get-user-roles" -> {
+                    TokenRequest lookup = parse(request, TokenRequest.class);
+                    if (lookup.auth_config() == null || "disabled".equals(lookup.auth_config().settings().get("PatMode")))
+                        yield response(403, Map.of("message", "Personal access tokens are disabled"));
+                    Set<String> groups = authentication.tokenGroups(lookup);
+                    yield name.equals(PREFIX + "is-valid-user") ? success(Map.of())
+                        : success(RoleMapper.roles(lookup.auth_config().id(), groups, lookup.role_configs()));
+                }
                 default -> throw new UnhandledRequestTypeException(name);
             };
         } catch (UnhandledRequestTypeException e) {
             throw e;
         } catch (Exception e) {
             // Exception messages can contain provider responses, JSON, URLs, or credentials; do not log them.
-            LOG.warn("OIDC request failed (" + e.getClass().getSimpleName() + ")");
+            String operation = switch (name) {
+                case PREFIX + "is-valid-user" -> "PAT account validation";
+                case PREFIX + "get-user-roles" -> "PAT role lookup";
+                case PREFIX + "fetch-access-token" -> "callback";
+                default -> "OIDC request";
+            };
+            String check = Arrays.stream(e.getStackTrace())
+                .filter(frame -> frame.getClassName().startsWith("cd.go.authorization.oidc."))
+                .findFirst().map(frame -> frame.getMethodName() + ":" + frame.getLineNumber()).orElse("unknown");
+            String reason = e instanceof GrantFailure failure ? " reason=" + failure.reason().name() : "";
+            if (e instanceof OidcClient.EndpointFailure failure) reason = " " + failure.diagnostic();
+            LOG.warn(operation + " failed (" + e.getClass().getSimpleName() + ")" + reason + " check=" + check);
             return response(403, Map.of("message", "OIDC request failed. Check configuration or sign in again."));
         }
     }
@@ -66,9 +83,10 @@ public final class OidcPlugin implements GoPlugin {
         if (!errors.isEmpty()) return success(Map.of("status", "validation-failed", "message", "Invalid OIDC configuration", "errors", errors));
         try {
             client.discover(config);
+            if (config.get("PatMode").equals("refresh")) authentication.verifyStorage();
             return success(Map.of("status", "success", "message", "Discovery and advertised capabilities verified; client credentials are checked during login"));
         } catch (Exception e) {
-            return success(Map.of("status", "failure", "message", "Unable to verify OIDC discovery and capabilities"));
+            return success(Map.of("status", "failure", "message", "Unable to verify OIDC discovery, capabilities or grant storage"));
         }
     }
     private static Map<String, String> properties(GoPluginApiRequest request) {
