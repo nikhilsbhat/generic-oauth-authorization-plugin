@@ -550,6 +550,34 @@ class OidcFlowTest {
         executor = new AuthenticationExecutor(client, clock, path);
     }
 
+    @Test void debugTracksBrowserAndRefreshWithoutCredentials(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        enableRefresh(dir);
+        settings.put("Prompt", "login");
+        settings.put("TokenEndpointAuthMethod", "client_secret_post");
+        List<String> privateValues = new ArrayList<>(List.of("client-secret", "refresh-1", "refresh-2", "code-123",
+            "access-token", "subject-123", "alice", "engineering", "platform", "eyJ", issuer, settings.get("PatEncryptionKey")));
+        String logs = DebugLogTest.capture(() -> {
+            var start = DebugLogTest.trace(this::login);
+            var params = parameters(start);
+            privateValues.addAll(List.of(nonce, challenge, params.get("state")));
+            var session = DebugLogTest.trace(() -> callback(start, params));
+            privateValues.add(session.get("session_handle"));
+            DebugLogTest.trace(() -> authenticate(session));
+            DebugLogTest.trace(() -> executor.tokenGroups(pat()));
+        });
+        for (String expected : List.of("pkce=S256 prompt=login", "auth_method=client_secret_post",
+            "endpoint=TOKEN status=200 duration_ms=", "ID token validated algorithm=RS256",
+            "Groups resolved source=userinfo count=2", "role=configrepo-admins match=all matched=true",
+            "Authentication completed matched_roles=2", "PAT validation started mode=refresh", "Refresh token renewal completed"))
+            assertTrue(logs.contains(expected), expected);
+        for (String value : privateValues) assertFalse(logs.contains(value));
+        assertEquals(4, DebugLogTest.ids(logs, "request_id").size());
+        assertEquals(1, DebugLogTest.ids(logs, "flow_id").size());
+        for (String stage : List.of("Authorization initiated", "Callback state validated", "Authentication completed"))
+            assertTrue(logs.lines().anyMatch(line -> line.contains(stage) && line.contains("flow_id=")));
+        assertFalse(logs.lines().anyMatch(line -> line.contains("PAT validation") && line.contains("flow_id=")));
+    }
+
     @Test void encryptedGrantSurvivesReloadAndRotatesWithBrowser(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
         enableRefresh(dir);
         settings.put("TokenEndpointAuthMethod", "client_secret_post");

@@ -1,5 +1,6 @@
 package cd.go.authorization.oidc.models;
 
+import cd.go.authorization.oidc.DebugLog;
 import cd.go.authorization.oidc.requests.Requests.RoleConfig;
 import java.util.*;
 
@@ -25,6 +26,7 @@ public final class RoleMapper {
             Set<String> expected = OidcConfiguration.groupLines(role.configuration().get("Groups"));
             boolean matches = "all".equals(role.configuration().getOrDefault("Match", "any"))
                 ? groups.containsAll(expected) : !Collections.disjoint(groups, expected);
+            DebugLog.role(role.name(), role.configuration().getOrDefault("Match", "any"), matches);
             if (matches) result.add(Objects.requireNonNull(role.name()));
         }
         return List.copyOf(result);

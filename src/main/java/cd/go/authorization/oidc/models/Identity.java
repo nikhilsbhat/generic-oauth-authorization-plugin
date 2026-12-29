@@ -1,10 +1,17 @@
 package cd.go.authorization.oidc.models;
 
+import cd.go.authorization.oidc.DebugLog;
 import com.google.gson.*;
 import java.util.*;
 
 public record Identity(String subject, String username, String displayName, String email, Set<String> groups) {
     public static Identity from(JsonObject claims, JsonObject groupClaims, OidcConfiguration config) {
+        return from(claims, groupClaims, config, "id_token".equals(config.get("GroupsSource")) ? Source.ID_TOKEN : Source.USERINFO);
+    }
+
+    public enum Source { USERINFO, ID_TOKEN, SCIM, API }
+
+    public static Identity from(JsonObject claims, JsonObject groupClaims, OidcConfiguration config, Source source) {
         String subject = required(claims, "sub");
         String username = required(claims, config.get("UsernameClaim"));
         String name = string(claims, config.get("DisplayNameClaim"));
@@ -24,7 +31,11 @@ public record Identity(String subject, String username, String displayName, Stri
                 throw new IllegalArgumentException("Domain restrictions require a verified email address");
         }
         Set<String> groups = groups(groupClaims, config.get("GroupsClaim"));
-        if (!config.list("AllowedGroups").isEmpty() && Collections.disjoint(groups, config.list("AllowedGroups")))
+        DebugLog.event("Groups resolved source=" + source.name().toLowerCase(Locale.ROOT) + " count=" + groups.size());
+        var allowed = config.list("AllowedGroups");
+        boolean denied = !allowed.isEmpty() && Collections.disjoint(groups, allowed);
+        DebugLog.event("Login group restriction configured=" + !allowed.isEmpty() + " allowed=" + !denied);
+        if (denied)
             throw new IllegalArgumentException("User is not in an allowed group");
         return new Identity(subject, username, name.isBlank() ? username : name, email, groups);
     }

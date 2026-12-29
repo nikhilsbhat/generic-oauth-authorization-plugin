@@ -1,5 +1,6 @@
 package cd.go.authorization.oidc.executors;
 
+import cd.go.authorization.oidc.DebugLog;
 import cd.go.authorization.oidc.OidcClient;
 import cd.go.authorization.oidc.SessionStore;
 import cd.go.authorization.oidc.models.*;
@@ -11,13 +12,15 @@ import java.util.*;
 
 /** Owns login state and refresh-token rotation, isolated from GoCD's request transport. */
 public final class AuthenticationExecutor {
-    private record Pending(String configId, String fingerprint, String state, String nonce, String verifier, String callback) {}
+    private record Pending(UUID flowId, String configId, String fingerprint, String state, String nonce, String verifier, String callback) {}
     private static final class Session {
+        final UUID flowId;
         final String configId, fingerprint, nonce, subject, username;
         Identity initialIdentity;
         String accessToken, refreshToken;
         long accessExpiresAt, initialIdExpiresAt;
         Session(Pending login, JsonObject tokens, Identity identity, long expiresAt, long idExpiresAt, boolean idTokenGroups) {
+            flowId = login.flowId();
             configId = login.configId(); fingerprint = login.fingerprint(); nonce = login.nonce();
             subject = identity.subject(); username = identity.username();
             initialIdentity = idTokenGroups ? identity : null;
@@ -64,9 +67,11 @@ public final class AuthenticationExecutor {
         AuthConfig auth = request.auth_configs().get(0);
         OidcConfiguration config = auth.settings();
         config.requireValid();
+        UUID flowId = UUID.randomUUID();
+        DebugLog.flow(flowId);
         String callback = config.endpoint(request.authorization_server_callback_url()).toString();
         OidcClient.Metadata metadata = client.discover(config);
-        Pending login = new Pending(auth.id(), config.fingerprint(), SessionStore.random(),
+        Pending login = new Pending(flowId, auth.id(), config.fingerprint(), SessionStore.random(),
             SessionStore.random(), SessionStore.random(), callback);
         byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
             .digest(login.verifier().getBytes(java.nio.charset.StandardCharsets.US_ASCII));
@@ -82,6 +87,7 @@ public final class AuthenticationExecutor {
         parameters.put("code_challenge_method", "S256");
         String handle = pending.put(login, clock.instant().plusSeconds(300).getEpochSecond(),
             512 + stringBytes(login.configId(), login.fingerprint(), login.state(), login.nonce(), login.verifier(), login.callback()));
+        DebugLog.event("Authorization initiated pkce=S256 prompt=" + (config.get("Prompt").isBlank() ? "default" : config.get("Prompt")));
         String separator = metadata.authorizationEndpoint().contains("?") ? "&" : "?";
         return Map.of("authorization_server_url", metadata.authorizationEndpoint() + separator + OidcClient.form(parameters),
             "auth_session", Map.of("login_handle", handle));
@@ -91,7 +97,9 @@ public final class AuthenticationExecutor {
         if (request.auth_session() == null || parameters == null) throw new IllegalArgumentException("Missing login state");
         String loginHandle = request.auth_session().get("login_handle");
         Pending login = pending.get(loginHandle);
+        DebugLog.flow(login.flowId());
         if (!OidcClient.constantTimeEquals(login.state(), parameters.get("state"))) throw new IllegalArgumentException("OAuth state mismatch");
+        DebugLog.event("Callback state validated");
         pending.consume(loginHandle); // One-use, including failed/error callbacks.
         if (parameters.containsKey("error")) throw new IllegalArgumentException("Provider declined authentication");
         String code = parameters.get("code");
@@ -127,6 +135,7 @@ public final class AuthenticationExecutor {
         if (request.credentials() == null) throw new IllegalArgumentException("Missing credentials");
         String handle = request.credentials().get("session_handle");
         Session session = sessions.get(handle);
+        DebugLog.flow(session.flowId);
         synchronized (session) {
             try {
                 // Recheck expiry after acquiring the session lock.
@@ -156,8 +165,11 @@ public final class AuthenticationExecutor {
                 } else {
                     sessions.get(handle); // Provider I/O may have crossed the absolute session expiry.
                 }
-                return Map.of("user", identity.goUser(), "roles", RoleMapper.roles(session.configId, identity.groups(), request.role_configs()));
+                var roles = RoleMapper.roles(session.configId, identity.groups(), request.role_configs());
+                DebugLog.event("Authentication completed matched_roles=" + roles.size());
+                return Map.of("user", identity.goUser(), "roles", roles);
             } catch (Exception e) {
+                DebugLog.event("Session invalidated after authentication failure");
                 sessions.remove(handle); // Never retain authorization after a failed revalidation.
                 throw e;
             }

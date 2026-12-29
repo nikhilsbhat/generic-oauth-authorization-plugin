@@ -57,6 +57,7 @@ public final class OidcClient {
         Set<String> algorithms = strings(data, "id_token_signing_alg_values_supported");
         if (Collections.disjoint(algorithms, config.list("SigningAlgorithms")))
             throw new IllegalArgumentException("Issuer does not support the configured signing algorithms");
+        DebugLog.event("OIDC discovery validated");
         return new Metadata(issuer, authorization, token, jwks, userinfo, algorithms);
     }
     private static String endpoint(JsonObject data, String key, OidcConfiguration config) {
@@ -89,15 +90,19 @@ public final class OidcClient {
             .header("Content-Type", "application/x-www-form-urlencoded")
             .POST(HttpRequest.BodyPublishers.ofString(form(form)));
         if (authorization != null) request.header("Authorization", authorization);
+        boolean refresh = "refresh_token".equals(parameters.get("grant_type"));
+        String action = refresh ? "Refresh token renewal" : "Token exchange";
+        DebugLog.event(action + " started auth_method=" + config.get("TokenEndpointAuthMethod"));
         JsonObject result = send(Endpoint.TOKEN, request.build());
         if ("refresh".equals(config.get("PatMode")) && "authorization_code".equals(parameters.get("grant_type"))) {
             String summary = exchangeSummary(result, config.list("Scopes").contains("offline_access"));
-            if (present(result, "refresh_token")) LOG.info(summary);
-            else LOG.warn(summary);
+            if (present(result, "refresh_token")) LOG.info(summary + DebugLog.context());
+            else LOG.warn(summary + DebugLog.context());
         }
         if (!"Bearer".equalsIgnoreCase(Identity.required(result, "token_type")))
             throw new IllegalArgumentException("Only Bearer access tokens are supported");
         Identity.required(result, "access_token");
+        DebugLog.event(action + " completed");
         return result;
     }
 
@@ -136,11 +141,13 @@ public final class OidcClient {
         if (metadata.userinfoEndpoint() == null) throw new IllegalArgumentException("Issuer has no UserInfo endpoint");
         JsonObject claims = get(Endpoint.USERINFO, config.endpoint(metadata.userinfoEndpoint()), "Bearer " + accessToken);
         if (!subject.equals(Identity.required(claims, "sub"))) throw new IllegalArgumentException("UserInfo subject mismatch");
+        DebugLog.event("UserInfo subject validated");
         return claims;
     }
 
     public JsonObject validateIdToken(OidcConfiguration config, Metadata metadata, String token,
                                       String nonce, boolean requireNonce, String accessToken) throws Exception {
+        DebugLog.event("ID token validation started");
         SignedJWT jwt = SignedJWT.parse(token);
         String algorithm = jwt.getHeader().getAlgorithm().getName();
         if (!config.list("SigningAlgorithms").contains(algorithm) || !metadata.algorithms().contains(algorithm))
@@ -177,6 +184,7 @@ public final class OidcClient {
         }
         JsonObject result = JsonParser.parseString(claims.toString()).getAsJsonObject();
         Identity.required(result, "sub");
+        DebugLog.event("ID token validated algorithm=" + algorithm);
         return result;
     }
 
@@ -223,7 +231,16 @@ public final class OidcClient {
     }
 
     private JsonObject send(Endpoint endpoint, HttpRequest request) throws Exception {
-        HttpResponse<byte[]> response = http.send(request, ignored -> new LimitedBodySubscriber());
+        long start = System.nanoTime();
+        HttpResponse<byte[]> response;
+        try {
+            response = http.send(request, ignored -> new LimitedBodySubscriber());
+        } catch (Exception e) {
+            DebugLog.event("HTTP request failed endpoint=" + endpoint + " duration_ms=" + DebugLog.elapsed(start));
+            throw e;
+        }
+        DebugLog.event("HTTP response endpoint=" + endpoint + " status=" + response.statusCode()
+            + " duration_ms=" + DebugLog.elapsed(start));
         // Never include response bodies, authorization codes, or tokens in diagnostics.
         if (response.statusCode() != 200) throw new EndpointFailure(endpoint, response.statusCode());
         String contentType = response.headers().firstValue("Content-Type").orElse("").split(";", 2)[0].trim();

@@ -1,5 +1,6 @@
 package cd.go.authorization.oidc.executors;
 
+import cd.go.authorization.oidc.DebugLog;
 import cd.go.authorization.oidc.OidcClient;
 import cd.go.authorization.oidc.models.*;
 import cd.go.authorization.oidc.requests.Requests.*;
@@ -39,6 +40,7 @@ final class PersonalTokens {
             throw new IllegalArgumentException("Invalid username");
         if ("disabled".equals(config.get("PatMode"))) throw new IllegalArgumentException("PAT disabled");
         config.requireValid();
+        DebugLog.event("PAT validation started mode=" + config.get("PatMode"));
         if ("refresh".equals(config.get("PatMode")))
             return renew(auth.id(), config, user, null, client.discover(config)).identity().groups();
         boolean scim = "scim".equals(config.get("PatMode"));
@@ -54,7 +56,7 @@ final class PersonalTokens {
         }
         if (!new JsonPrimitive(true).equals(profile.get("active"))) throw new IllegalArgumentException("Inactive user");
         if (!scim) {
-            Identity identity = Identity.from(profile, profile, config);
+            Identity identity = Identity.from(profile, profile, config, Identity.Source.API);
             if (!user.equals(identity.username())) throw new IllegalArgumentException("Lookup username mismatch");
             return identity.groups();
         }
@@ -82,7 +84,7 @@ final class PersonalTokens {
         var policy = new OidcConfiguration(Map.of("UsernameClaim", "preferred_username",
             "AllowedGroups", config.get("AllowedGroups"), "AllowedEmailDomains", config.get("AllowedEmailDomains"),
             "RequireVerifiedEmail", config.get("RequireVerifiedEmail")));
-        return Identity.from(normalized, normalized, policy).groups();
+        return Identity.from(normalized, normalized, policy, Identity.Source.SCIM).groups();
     }
 
     Renewal renew(String id, OidcConfiguration config, String username, String expectedSubject,

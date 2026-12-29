@@ -215,6 +215,28 @@ Use an administrator-controlled HTTPS URL without a query and a dedicated read-o
 
 All modes apply the same allowed-group and domain policies and GoCD role mappings. Use stable, non-reassigned usernames. Revoke GoCD tokens before changing identity sources or reassigning accounts. Lookup services must enforce account eligibility. GoCD caches account and role checks, so provider changes may take time to appear. Use GoCD revocation for immediate intervention. Agent registration is independent of PAT authentication.
 
+## Debug logging
+
+To troubleshoot this plugin, append the following [GoCD plugin logging option](https://plugin-api.gocd.org/current/plugin-structure/#logging) to the server JVM options and restart the server. Keep your existing JVM options. In the GoCD Docker image, use `GOCD_SERVER_JVM_OPTS`.
+
+```text
+-Dplugin.cd.go.authorization.oidc.log.level=debug
+```
+
+Reproduce the problem, then filter the server logs for `plugin-cd.go.authorization.oidc`. For example, on Kubernetes with a deployment named `gocd-server` in the `gocd` namespace, run
+
+```sh
+kubectl logs -n gocd deployment/gocd-server --since=10m | grep -F 'plugin-cd.go.authorization.oidc'
+```
+
+- Follow `request_id` for one GoCD plugin call. Follow `flow_id` across the browser redirect, callback and subsequent session checks. A callback without a recognized login handle has only a request ID. PAT lookups are independent requests.
+- Check `endpoint`, HTTP `status` and `duration_ms` to locate slow or failing provider calls. The final request status is the plugin response code. **Verify Connection** can return a failure in a 200 response.
+- Check the group source and count, login restriction result and each applicable role's `match` and `matched` values. For PATs, check the validation mode and refresh or lookup result.
+
+Debug output includes GoCD role names and timing information. Restrict log access. Role names outside the supported log format (1–128 ASCII letters, digits, dots, hyphens, underscores or @ signs) appear as `[redacted]`. The plugin omits user and group claim values, credentials, tokens, session handles, authorization URLs and raw request and response bodies.
+
+Remove the JVM option and restart to restore the default INFO level. See the [disposable stack instructions](dev/gocd/README.md#debug-logging) for local testing.
+
 ## Development
 
 ```sh

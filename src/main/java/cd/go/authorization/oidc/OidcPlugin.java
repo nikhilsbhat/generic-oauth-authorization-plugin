@@ -33,6 +33,21 @@ public final class OidcPlugin implements GoPlugin {
 
     @Override public GoPluginApiResponse handle(GoPluginApiRequest request) throws UnhandledRequestTypeException {
         String name = request.requestName();
+        switch (name) {
+            case PREFIX + "authorization-server-url", PREFIX + "fetch-access-token", PREFIX + "authenticate-user",
+                 PREFIX + "is-valid-user", PREFIX + "get-user-roles", PREFIX + "auth-config.verify-connection" -> {
+                try (DebugLog trace = new DebugLog()) {
+                    DebugLog.event("Request started operation=" + name.substring(PREFIX.length()));
+                    var result = dispatch(request, name);
+                    trace.completed(result.responseCode());
+                    return result;
+                }
+            }
+            default -> { return dispatch(request, name); }
+        }
+    }
+
+    private GoPluginApiResponse dispatch(GoPluginApiRequest request, String name) throws UnhandledRequestTypeException {
         try {
             return switch (name) {
                 case PREFIX + "get-capabilities" -> success(Map.of("supported_auth_type", "web", "can_authorize", true,
@@ -54,6 +69,7 @@ public final class OidcPlugin implements GoPlugin {
                     if (lookup.auth_config() == null || "disabled".equals(lookup.auth_config().settings().get("PatMode")))
                         yield response(403, Map.of("message", "Personal access tokens are disabled"));
                     Set<String> groups = authentication.tokenGroups(lookup);
+                    DebugLog.event("PAT validation completed active=true groups=" + groups.size());
                     yield name.equals(PREFIX + "is-valid-user") ? success(Map.of())
                         : success(RoleMapper.roles(lookup.auth_config().id(), groups, lookup.role_configs()));
                 }
@@ -74,7 +90,7 @@ public final class OidcPlugin implements GoPlugin {
                 .findFirst().map(frame -> frame.getMethodName() + ":" + frame.getLineNumber()).orElse("unknown");
             String reason = e instanceof GrantFailure failure ? " reason=" + failure.reason().name() : "";
             if (e instanceof OidcClient.EndpointFailure failure) reason = " " + failure.diagnostic();
-            LOG.warn(operation + " failed (" + e.getClass().getSimpleName() + ")" + reason + " check=" + check);
+            LOG.warn(operation + " failed (" + e.getClass().getSimpleName() + ")" + reason + " check=" + check + DebugLog.context());
             return response(403, Map.of("message", "OIDC request failed. Check configuration or sign in again."));
         }
     }
@@ -86,6 +102,8 @@ public final class OidcPlugin implements GoPlugin {
             if (config.get("PatMode").equals("refresh")) authentication.verifyStorage();
             return success(Map.of("status", "success", "message", "Discovery and advertised capabilities verified; client credentials are checked during login"));
         } catch (Exception e) {
+            DebugLog.event("Connection verification failed" + (e instanceof OidcClient.EndpointFailure failure
+                ? " " + failure.diagnostic() : ""));
             return success(Map.of("status", "failure", "message", "Unable to verify OIDC discovery, capabilities or grant storage"));
         }
     }

@@ -33,7 +33,7 @@ services:
     depends_on:
       keycloak: {condition: service_healthy}
     environment:
-      GOCD_SERVER_JVM_OPTS: "-Dgocd.oidc.grants=/godata/oidc-grants -Xms256m -Xmx768m -Dgo.security.reauthentication.interval=10000 -DpluginLocationMonitor.sleepTimeInSecs=5"
+      GOCD_SERVER_JVM_OPTS: "-Dplugin.cd.go.authorization.oidc.log.level=${OIDC_LOG_LEVEL:-info} -Dgocd.oidc.grants=/godata/oidc-grants -Xms256m -Xmx768m -Dgo.security.reauthentication.interval=10000 -DpluginLocationMonitor.sleepTimeInSecs=5"
       GIT_CONFIG_COUNT: "1"
       GIT_CONFIG_KEY_0: safe.directory
       GIT_CONFIG_VALUE_0: /local/material

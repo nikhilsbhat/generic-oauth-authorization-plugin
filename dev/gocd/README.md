@@ -192,3 +192,15 @@ job execution, and artifact transfer. Run the Java suite with `./gradlew build`.
 The combined stack enables refresh mode with a generated disposable storage key. The Keycloak fixture grants the seven test users offline access. The grant files live on GoCD's temporary data volume. A fresh stack discards them. Existing imported realms must be recreated to pick up role changes. Use `make gocd/reset` only if you are ready to discard **all** local fixture state.
 
 Run `make gocd/check` to test login, pipeline access, fresh sign-in and PAT creation for Bob and Eve. It logs out, checks bearer identity, verifies pipeline access is allowed for Bob and denied for Eve, revokes the test tokens and checks rejection. Run `make gocd/job` for the agent and artifact test.
+
+## Debug logging
+
+Start the disposable server with OIDC debug output and reproduce a login in the browser or run the fixture checks.
+
+```sh
+OIDC_LOG_LEVEL=debug make gocd/up
+make gocd/check
+make gocd/logs | grep -F 'plugin-cd.go.authorization.oidc'
+```
+
+Run `OIDC_LOG_LEVEL=info make gocd/up` to restore INFO. Changing the level recreates the disposable GoCD server and resets its temporary data. See [debug logging](../../README.md#debug-logging) for how to trace a login.
